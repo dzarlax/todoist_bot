@@ -45,7 +45,7 @@ func TestLoad_AutoWhitelistFromProjectUsers(t *testing.T) {
 	}
 }
 
-func TestLoad_EmptyWhitelistAllowsAll(t *testing.T) {
+func TestLoad_AccessIsClosedByDefault(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("TELEGRAM_TOKEN", "t")
 	t.Setenv("TODOIST_TOKEN", "k")
@@ -54,11 +54,19 @@ func TestLoad_EmptyWhitelistAllowsAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.IsAllowed("anyone") {
-		t.Error("empty whitelist should allow all users")
+	if cfg.IsAllowed("anyone") || cfg.IsAllowed("") || cfg.MCPAllowNoAuth {
+		t.Error("access must be closed without a whitelist")
 	}
-	if !cfg.IsAllowed("") {
-		t.Error("empty whitelist should allow empty username too")
+
+	t.Setenv("BOT_ADMIN", "@boss")
+	if cfg, _ = Load(); !cfg.IsAllowed("boss") || cfg.IsAllowed("anyone") {
+		t.Error("the admin, and only the admin, must be allowed")
+	}
+
+	t.Setenv("ALLOW_ALL_USERS", "true")
+	t.Setenv("MCP_ALLOW_NO_AUTH", "true")
+	if cfg, _ = Load(); !cfg.IsAllowed("anyone") || !cfg.IsAllowed("") || !cfg.MCPAllowNoAuth {
+		t.Error("the switches must open access")
 	}
 }
 
@@ -109,7 +117,7 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	prefixes := []string{"TELEGRAM_TOKEN", "TODOIST_TOKEN", "API_KEY", "PORT",
 		"TIMER", "AUTO_ADD_DUE_DATE", "BOT_ADMIN", "ALLOWED_USERNAMES",
-		"MAX_RETRIES", "RETRY_DELAY"}
+		"MAX_RETRIES", "RETRY_DELAY", "ALLOW_ALL_USERS", "MCP_ALLOW_NO_AUTH"}
 	toRestore := map[string]string{}
 	for _, env := range os.Environ() {
 		eq := strings.IndexByte(env, '=')

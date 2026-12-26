@@ -19,7 +19,7 @@ Parsed in `internal/config/config.go`.
 |---|---|---|---|
 | `TELEGRAM_TOKEN` | yes | — | Telegram bot token from @BotFather |
 | `TODOIST_TOKEN` | yes | — | Todoist API token |
-| `API_KEY` | — | — | X-API-Key value required for MCP `/todoist` calls. Empty = no auth (dev only). |
+| `API_KEY` | — | — | X-API-Key value required for MCP `/todoist` calls. Empty = MCP is off. |
 | `PORT` | — | `3000` | HTTP port (`/health`, `/todoist`) |
 | `BOT_ADMIN` | — | — | Admin Telegram username (with or without `@`). Gates `/list`. |
 | `TIMER` | — | `5` | Seconds to buffer messages before creating a task |
@@ -28,8 +28,10 @@ Parsed in `internal/config/config.go`.
 | `AUTO_ADD_DUE_DATE` | — | `false` | `true` → every task gets today's date as due |
 | `PROJECT_USERS_<NAME>` | — | — | Map project `<NAME>` to users, e.g. `PROJECT_USERS_Work: "@alice,@bob"` |
 | `ALLOWED_USERNAMES` | — | — | Extra whitelisted usernames (comma-separated, `@` optional) |
+| `ALLOW_ALL_USERS` | — | `false` | `true` lets every Telegram user create tasks. Without it, an empty whitelist lets nobody in |
+| `MCP_ALLOW_NO_AUTH` | — | `false` | `true` serves MCP without a key, for local development only. Without it, an empty `API_KEY` switches MCP off |
 
-**Access control:** `@username` entries in `PROJECT_USERS_*` are auto-added to the whitelist. `ALLOWED_USERNAMES` adds extras. Empty whitelist = allow all (legacy behaviour).
+**Access control:** `@username` entries in `PROJECT_USERS_*` are auto-added to the whitelist. So is `BOT_ADMIN`. `ALLOWED_USERNAMES` adds extras. Access is closed by default: an empty whitelist lets nobody in and an empty `API_KEY` switches MCP off.
 
 ## Architecture
 
@@ -124,7 +126,7 @@ docker compose logs -f todoist-bot
 
 ### CI
 
-`.github/workflows/docker.yml` runs `go vet` + `go test` on every push and PR, and pushes `ghcr.io/dzarlax/todoist-bot:latest` + `:${sha}` on pushes to `main`.
+`.github/workflows/docker.yml` runs `go vet`, `go test -race`, `staticcheck`, `govulncheck` and an image build on every push and PR, and pushes `ghcr.io/dzarlax/todoist-bot:latest` + `:${sha}` on pushes to `main`.
 
 ## Key Implementation Details
 

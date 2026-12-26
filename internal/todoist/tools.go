@@ -58,7 +58,7 @@ func (s *MCPServer) registerEverydayTools(srv *server.MCPServer) {
 		mcp.WithDescription("Reopen a completed task, together with its completed parent tasks."),
 		additive, id("task_id", "Task ID"))
 	addTool(srv, "quick_add_task", s.quickAddTask,
-		mcp.WithDescription("Create a task from one line, as in the Todoist app: 'Call Ann tomorrow at 5pm #Work /Calls @phone p1 {friday}'. #project (a space in the name is written '\\ '), /section, @label, +assignee, p1 (urgent) to p4, {deadline}, // description. Use create_task when you have exact values."),
+		mcp.WithDescription("Create a task from one line, as in the Todoist app: 'Call Ann tomorrow at 5pm #Work /Calls @phone p1 {friday}'. #project (a space in the name is written '\\ '), /section, @label, +assignee, p1 (urgent) to p4, {deadline}, // description. Dates are read in the language of the Todoist account, and one in another language is silently misread: write them as 2027-12-31 17:00, and check due in the answer. Use create_task when you have exact values."),
 		additive,
 		mcp.WithString("text", mcp.Description("Task line in Quick Add syntax"), mcp.Required()),
 		mcp.WithString("comment", mcp.Description("Comment to add to the new task")),
@@ -283,6 +283,25 @@ func addTaskDetails(task, a args) error {
 		return fmt.Errorf("duration_unit needs duration")
 	}
 	return nil
+}
+
+// taskAnswer is compactObject for a task that was sent with the given fields.
+// Todoist drops a duration that the plan doesn't include without an error.
+func taskAnswer(sent args, data []byte) string {
+	var got struct {
+		Duration any `json:"duration"`
+	}
+	if sent["duration"] == nil || json.Unmarshal(data, &got) != nil || got.Duration != nil {
+		return compactObject(data)
+	}
+	var task args
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if d.Decode(&task) != nil || task == nil {
+		return compactObject(data)
+	}
+	task["note"] = "Todoist did not save the duration: it needs a due time and a plan that includes durations."
+	return compactObject([]byte(compactJSON(task)))
 }
 
 // clearTaskDetails sends the null that clears a field. The flags are separate,

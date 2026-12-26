@@ -21,6 +21,9 @@ import (
 	"github.com/dzarlax/todoist-bot/internal/todoist"
 )
 
+// maxRequestBytes leaves room for a 20 MB file in base64 (create_comment).
+const maxRequestBytes = 32 << 20
+
 func main() {
 	_ = godotenv.Load() // optional; ignore if absent
 
@@ -51,31 +54,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// --- HTTP / MCP server ------------------------------------------------
-	r := chi.NewRouter()
-	r.Use(chimw.Recoverer)
-
-	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-
-	mcpSrv := server.NewMCPServer("todoist-bot", "1.0.0",
-		server.WithToolCapabilities(true),
-	)
-	todoist.NewMCPServer(todoistClient).RegisterTools(mcpSrv)
-	mcpHTTP := server.NewStreamableHTTPServer(mcpSrv)
-
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.APIKeyAuth(cfg.APIKey))
-		r.Handle("/todoist", mcpHTTP)
-		r.Handle("/todoist/", mcpHTTP)
-	})
+	if len(cfg.AllowedUsernames) == 0 && !cfg.AllowAllUsers {
+		slog.Warn("no users are allowed: set BOT_ADMIN, PROJECT_USERS_* or ALLOWED_USERNAMES")
+	}
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           r,
+		Handler:           newHandler(cfg, todoistClient),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		// No WriteTimeout: MCP clients may keep an event stream open.
 	}
 
 	// --- run bot + server -------------------------------------------------
@@ -102,4 +91,39 @@ func main() {
 		slog.Error("http shutdown error", "error", err)
 	}
 	<-botDone // the last buffered messages are now tasks
+}
+
+// newHandler serves /health to everyone and MCP at /todoist to holders of the
+// API key.
+func newHandler(cfg *config.Config, client *todoist.Client) http.Handler {
+	r := chi.NewRouter()
+	r.Use(chimw.Recoverer)
+
+	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+
+	if cfg.APIKey == "" && !cfg.MCPAllowNoAuth {
+		slog.Warn("MCP is off: set API_KEY, or MCP_ALLOW_NO_AUTH=true for local development")
+		off := func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "MCP is off: API_KEY is not set", http.StatusServiceUnavailable)
+		}
+		r.HandleFunc("/todoist", off)
+		r.HandleFunc("/todoist/", off)
+		return r
+	}
+
+	mcpSrv := server.NewMCPServer("todoist-bot", "1.0.0",
+		server.WithToolCapabilities(true),
+	)
+	todoist.NewMCPServer(client).RegisterTools(mcpSrv)
+	mcpHTTP := http.MaxBytesHandler(server.NewStreamableHTTPServer(mcpSrv), maxRequestBytes)
+
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.APIKeyAuth(cfg.APIKey))
+		r.Handle("/todoist", mcpHTTP)
+		r.Handle("/todoist/", mcpHTTP)
+	})
+	return r
 }

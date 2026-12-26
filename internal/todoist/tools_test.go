@@ -258,3 +258,25 @@ func TestToolList_StaysSmall(t *testing.T) {
 		t.Errorf("%d tools, %d bytes", len(tools), len(data))
 	}
 }
+
+func TestTask_SaysWhenDurationWasDropped(t *testing.T) {
+	b := newToolbox(t)
+	for _, tc := range []struct {
+		answer string
+		args   args
+		note   bool
+	}{
+		{`{"id":"1","duration":null}`, args{"content": "a", "duration": 30.0}, true},
+		{`{"id":"1","duration":{"amount":30,"unit":"minute"}}`, args{"content": "a", "duration": 30.0}, false},
+		{`{"id":"1","duration":null}`, args{"content": "a"}, false},
+	} {
+		b.answers["/tasks"], b.answers["/tasks/1"] = tc.answer, tc.answer
+		for _, tool := range []string{"create_task", "update_task"} {
+			tc.args["task_id"] = "1"
+			text, ok := b.call(tool, tc.args)
+			if !ok || strings.Contains(text, `"note"`) != tc.note {
+				t.Errorf("%s %v: %s", tool, tc.args, text)
+			}
+		}
+	}
+}
