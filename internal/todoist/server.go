@@ -132,6 +132,7 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 	), s.completeTask)
 
 	s.registerEverydayTools(srv)
+	s.registerOtherTools(srv)
 }
 
 func (s *MCPServer) getProjects(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

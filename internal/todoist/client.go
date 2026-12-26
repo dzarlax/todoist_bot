@@ -69,11 +69,19 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}) 
 	if method != http.MethodGet {
 		return c.doOnce(ctx, method, path, body)
 	}
+	return c.repeat(ctx, func(ctx context.Context) ([]byte, error) {
+		return c.doOnce(ctx, method, path, body)
+	})
+}
+
+// repeat runs a request that is safe to repeat until it succeeds, fails for
+// good or runs out of attempts.
+func (c *Client) repeat(ctx context.Context, request func(context.Context) ([]byte, error)) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	delay := c.retryDelay
 	for attempt := 0; ; attempt++ {
-		data, err := c.doOnce(ctx, method, path, body)
+		data, err := request(ctx)
 		if err == nil || attempt >= c.retries || ctx.Err() != nil || !IsRetryable(err) {
 			return data, err
 		}
