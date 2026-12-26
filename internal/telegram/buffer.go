@@ -10,6 +10,7 @@ import (
 // taskBuffer accumulates messages for a chat within a debounce window before
 // they're turned into a single Todoist task.
 type taskBuffer struct {
+	sender   string // of the first message; decides the project
 	messages []string
 	priority int
 	labels   []string

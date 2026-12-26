@@ -139,13 +139,13 @@ func TestShutdown_CreatesTasksFromEverythingPending(t *testing.T) {
 	if len(f.tasks) != 3 {
 		t.Fatalf("tasks: %v", f.tasks)
 	}
-	if milk := byTitle["@alice: buy milk"]; milk == nil || milk["priority"] != 2.0 {
+	if milk := byTitle["alice: buy milk"]; milk == nil || milk["priority"] != 2.0 {
 		t.Errorf("text task: %v", f.tasks)
 	}
-	if album := byTitle["@alice: kitchen [фото]"]; album == nil || album["description"] != "@alice: [фото]" {
+	if album := byTitle["alice: kitchen [фото]"]; album == nil || album["description"] != "alice: [фото]" {
 		t.Errorf("album task: %v", f.tasks)
 	}
-	if byTitle["@alice: still in the channel [фото]"] == nil {
+	if byTitle["alice: still in the channel [фото]"] == nil {
 		t.Errorf("received update lost: %v", f.tasks)
 	}
 	if len(f.uploads) != 3 || f.uploads[0] != "фото.jpg:bytes" || len(f.comments) != 3 {

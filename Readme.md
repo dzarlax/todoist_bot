@@ -100,10 +100,10 @@ Examples of what the bot does with common inputs:
 
 | You send | Task title in Todoist |
 |---|---|
-| `Call Mom !p3 #family` | `@you: Call Mom` (priority 3, label `family`) |
-| Photo with caption `Kitchen remodel !p2` | `@you: Kitchen remodel [фото]` |
-| Forwarded message from `@alice` | `@alice: <original text>` |
-| `Read https://example.com` | `@you: Read [https://example.com](https://example.com)` |
+| `Call Mom !p3 #family` | `you: Call Mom` (priority 3, label `family`) |
+| Photo with caption `Kitchen remodel !p2` | `you: Kitchen remodel [фото]` |
+| Forwarded message from `@alice` | `alice: <original text>` |
+| `Read https://example.com` | `you: Read [https://example.com](https://example.com)` |
 
 ## Media Support
 

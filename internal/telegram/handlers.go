@@ -146,13 +146,14 @@ func (b *Bot) appendToBuffer(chatID int64, sender, content string, files []attac
 func (b *Bot) appendLocked(chatID int64, sender, content string, files []attachment) {
 	buf, exists := b.buffers.tasks[chatID]
 	if !exists {
-		buf = &taskBuffer{}
+		buf = &taskBuffer{sender: sender}
 		buf.priority, buf.labels, content = formatter.ParseTaskMeta(content)
 		b.buffers.tasks[chatID] = buf
 	} else if buf.timer != nil {
 		buf.timer.Stop()
 	}
-	buf.messages = append(buf.messages, fmt.Sprintf("%s: %s", sender, content))
+	// Todoist takes "@name:" in a title for a label and cuts it out.
+	buf.messages = append(buf.messages, fmt.Sprintf("%s: %s", strings.TrimPrefix(sender, "@"), content))
 	buf.files = append(buf.files, files...)
 	buf.timer = time.AfterFunc(time.Duration(b.cfg.Timer)*time.Second, func() {
 		b.flushTaskBuffer(chatID)
@@ -224,13 +225,7 @@ func (b *Bot) flushTaskBuffer(chatID int64) {
 	title := buf.messages[0]
 	description := strings.Join(buf.messages[1:], "\n")
 
-	// Extract sender prefix ("@user: …" or "Name: …") to look up project.
-	sender := title
-	if idx := strings.Index(title, ": "); idx > 0 {
-		sender = title[:idx]
-	}
-
-	projectName := formatter.FindProjectNameForUser(sender, b.cfg.ProjectUsers)
+	projectName := formatter.FindProjectNameForUser(buf.sender, b.cfg.ProjectUsers)
 	notifyFallback := false
 	if projectName == "" {
 		projectName = "Inbox"
@@ -249,7 +244,7 @@ func (b *Bot) flushTaskBuffer(chatID int64) {
 		return
 	}
 	if notifyFallback {
-		b.sendPlain(chatID, fmt.Sprintf(`Проект для пользователя "%s" не найден, задача будет помещена во входящие.`, sender))
+		b.sendPlain(chatID, fmt.Sprintf(`Проект для пользователя "%s" не найден, задача будет помещена во входящие.`, buf.sender))
 	}
 
 	task := map[string]interface{}{
