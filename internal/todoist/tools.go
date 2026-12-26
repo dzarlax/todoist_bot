@@ -190,15 +190,20 @@ func (s *MCPServer) getCompletedTasks(ctx context.Context, a args) (string, erro
 	if err != nil {
 		return "", err
 	}
-	// The next page needs the same period, and the caller may have used the default.
+	return compactTaskList(withPeriod(data, since, until)), nil
+}
+
+// withPeriod adds the period to a page that is not the last: the next one
+// needs the same, and the caller may have used the default.
+func withPeriod(data []byte, since, until time.Time) []byte {
 	var page map[string]any
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	if d.Decode(&page) == nil && page["next_cursor"] != nil {
-		page["since"], page["until"] = q.Get("since"), q.Get("until")
-		data = []byte(compactJSON(page))
+	if d.Decode(&page) != nil || page["next_cursor"] == nil {
+		return data
 	}
-	return compactTaskList(data), nil
+	page["since"], page["until"] = since.Format(time.RFC3339), until.Format(time.RFC3339)
+	return []byte(compactJSON(page))
 }
 
 // period reads since and until. A day means the whole day in the time zone of

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -38,6 +39,21 @@ func newToolbox(t *testing.T) *toolbox {
 		req := recorded{method: r.Method, path: r.URL.EscapedPath(), query: r.URL.Query()}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			_ = json.NewDecoder(r.Body).Decode(&req.body)
+		} else if r.Header.Get("Content-Type") == "text/csv" {
+			data, _ := io.ReadAll(r.Body)
+			req.body = map[string]any{"csv": string(data)}
+		} else if commands := r.PostFormValue("commands"); commands != "" {
+			var list []map[string]any
+			_ = json.Unmarshal([]byte(commands), &list)
+			req.body = map[string]any{list[0]["type"].(string): list[0]["args"]}
+			b.requests = append(b.requests, req)
+			status := b.answers["command"]
+			if status == "" {
+				status = `"ok"`
+			}
+			temp, _ := list[0]["temp_id"].(string)
+			_, _ = fmt.Fprintf(w, `{"sync_status":{%q:%s},"temp_id_mapping":{%q:"new"}}`, list[0]["uuid"], status, temp)
+			return
 		} else if f, h, err := r.FormFile("file"); err == nil {
 			data, _ := io.ReadAll(f)
 			req.body = map[string]any{h.Filename: string(data)}
@@ -254,7 +270,7 @@ func TestToolList_StaysSmall(t *testing.T) {
 	}
 	data, _ := json.Marshal(tools)
 	t.Logf("%d tools, %d bytes", len(tools), len(data))
-	if len(tools) != 33 || len(data) > 32<<10 {
+	if len(tools) != 66 || len(data) > 40<<10 {
 		t.Errorf("%d tools, %d bytes", len(tools), len(data))
 	}
 }

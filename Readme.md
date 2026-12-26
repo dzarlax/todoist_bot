@@ -39,7 +39,7 @@ Originally a Node.js bot; rewritten in Go (2026-04) with the MCP server merged i
 - **Auto-whitelist**: Users listed in `PROJECT_USERS_*` are automatically whitelisted — no duplicate config.
 - **Bot-admin role**: One user is admin via `BOT_ADMIN`. Only they can run `/list`.
 - **Optional due date**: `AUTO_ADD_DUE_DATE=true` → every new task gets today's date.
-- **Embedded MCP server**: `/todoist` endpoint with 33 tools, `X-API-Key` protected. Call it from `personal-assistant`, Claude Desktop, or any MCP client.
+- **Embedded MCP server**: `/todoist` endpoint with 66 tools, `X-API-Key` protected. Call it from `personal-assistant`, Claude Desktop, or any MCP client.
 - **Docker-ready**: Single static binary (~11 MB), alpine image, GitHub Actions builds & pushes to GHCR.
 
 ## Why Go?
@@ -69,7 +69,7 @@ Parsed in `internal/config/config.go`. All values come from environment variable
 | `ALLOWED_USERNAMES` | — | — | Extra whitelisted usernames, comma-separated, `@` optional |
 | `ALLOW_ALL_USERS` | — | `false` | `true` lets every Telegram user create tasks. Without it, an empty whitelist lets nobody in |
 | `MCP_ALLOW_NO_AUTH` | — | `false` | `true` serves MCP without a key, for local development only. Without it, an empty `API_KEY` switches MCP off |
-| `MAX_RETRIES` | — | `3` | Retries of Todoist **reads** after a temporary failure (network, 429, 5xx), within 30 s in total. Writes are never repeated, so that no duplicate task appears |
+| `MAX_RETRIES` | — | `3` | Retries of Todoist **reads** after a temporary failure (network, 429, 5xx), within 30 s in total. Writes are never repeated, so that no duplicate task appears (except Sync API commands, which Todoist runs only once) |
 | `RETRY_DELAY` | — | `1000` | Initial retry backoff in ms (doubles each attempt) |
 
 **Access control notes:**
@@ -127,7 +127,7 @@ Files (up to 20 MB, the Telegram limit for bots, and up to the upload limit of y
 
 The `/todoist` endpoint uses `mcp-go`'s Streamable HTTP transport and is protected by `X-API-Key`.
 
-**33 tools exposed:**
+**66 tools exposed:**
 
 | Tool | Purpose |
 |---|---|
@@ -151,6 +151,21 @@ The `/todoist` endpoint uses `mcp-go`'s Streamable HTTP transport and is protect
 | `get_sections`, `create_section`, `update_section`, `archive_section`, `delete_section` | Manage sections |
 | `get_comments`, `create_comment`, `update_comment`, `delete_comment` | Comments of tasks and projects, with files up to 20 MB (`file_name` + `file_base64`) |
 | `get_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | Reminders, relative (`minutes_before`) or absolute (`at`) |
+| `get_filters`, `create_filter`, `update_filter`, `delete_filter` | Saved filters |
+| `reorder` | Put a task, section, project, label or filter after another one, or at the top |
+| `move_project`, `move_section` | Move a project under another one, or a section to another project |
+| `get_workspaces`, `get_folders`, `create_folder`, `update_folder`, `delete_folder` | Team workspaces and their project folders |
+| `get_shared_labels`, `rename_shared_label`, `remove_shared_label` | Labels that came with shared projects |
+| `get_templates`, `use_template`, `create_template`, `delete_template` | Project templates of Todoist, of the user and of workspaces |
+| `get_project_csv`, `import_csv` | Export a project as CSV (up to 44 KiB) and import CSV |
+| `get_activity` | Log of changes for a period |
+| `get_productivity_stats`, `update_goals` | Completed tasks by day and week, karma, goals and vacation mode |
+| `get_account`, `get_backups` | Language, time zone and plan limits; list of backups |
+| `react_to_comment` | Add or remove an emoji reaction |
+| `get_location_reminders`, `create_location_reminder`, `update_location_reminder`, `delete_location_reminder` | Reminders at a place |
+| `create_email_address`, `disable_email_address` | Email address that adds tasks to a project or comments to a task |
+
+Left out on purpose: billing, API tokens, members and invitations, creating or deleting workspaces, account settings and public links to projects.
 
 **Example `mcp.json` entry** for Claude Desktop or `personal-assistant`:
 

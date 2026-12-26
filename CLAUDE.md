@@ -23,7 +23,7 @@ Parsed in `internal/config/config.go`.
 | `PORT` | — | `3000` | HTTP port (`/health`, `/todoist`) |
 | `BOT_ADMIN` | — | — | Admin Telegram username (with or without `@`). Gates `/list`. |
 | `TIMER` | — | `5` | Seconds to buffer messages before creating a task |
-| `MAX_RETRIES` | — | `3` | Retries of Todoist reads after a temporary failure (writes are never repeated) |
+| `MAX_RETRIES` | — | `3` | Retries of Todoist reads after a temporary failure (REST writes are never repeated) |
 | `RETRY_DELAY` | — | `1000` | First retry delay in ms, doubles each time |
 | `AUTO_ADD_DUE_DATE` | — | `false` | `true` → every task gets today's date as due |
 | `PROJECT_USERS_<NAME>` | — | — | Map project `<NAME>` to users, e.g. `PROJECT_USERS_Work: "@alice,@bob"` |
@@ -43,6 +43,8 @@ internal/
     client.go               # HTTP client for Todoist REST API v1 (handles {results:[...]} wrapper)
     server.go               # MCP tools for tasks and labels
     tools.go                # MCP tools for sections, comments, reminders, projects, completed tasks
+    other.go                # MCP tools for filters, folders, templates, activity, statistics and the rest
+    sync.go                 # Sync API commands (filters, moves, order) and the reorder tool
     listcache.go            # 1-min cache of the projects and labels lists for MCP
     compact.go              # short MCP answers, always below 44 KiB for lists
     cache.go                # 10-min TTL project name→id cache (bot side only)
@@ -70,7 +72,7 @@ internal/
 
 ## MCP Server
 
-Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServer`. Protected by `APIKeyAuth(cfg.APIKey)`. 33 tools (`server.go` has the original ones, `tools.go` the rest):
+Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServer`. Protected by `APIKeyAuth(cfg.APIKey)`. 66 tools (`server.go` has the original ones, `tools.go` the everyday ones, `other.go` the rest):
 
 | Tool | Purpose |
 |---|---|
@@ -94,6 +96,21 @@ Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServ
 | `get_sections`, `create_section`, `update_section`, `archive_section`, `delete_section` | Manage sections |
 | `get_comments`, `create_comment`, `update_comment`, `delete_comment` | Comments of tasks and projects, with files up to 20 MB (`file_name` + `file_base64`) |
 | `get_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | Reminders, relative (`minutes_before`) or absolute (`at`) |
+| `get_filters`, `create_filter`, `update_filter`, `delete_filter` | Saved filters |
+| `reorder` | Put a task, section, project, label or filter after another one, or at the top |
+| `move_project`, `move_section` | Move a project under another one, or a section to another project |
+| `get_workspaces`, `get_folders`, `create_folder`, `update_folder`, `delete_folder` | Team workspaces and their project folders |
+| `get_shared_labels`, `rename_shared_label`, `remove_shared_label` | Labels that came with shared projects |
+| `get_templates`, `use_template`, `create_template`, `delete_template` | Project templates of Todoist, of the user and of workspaces |
+| `get_project_csv`, `import_csv` | Export a project as CSV (up to 44 KiB) and import CSV |
+| `get_activity` | Log of changes for a period |
+| `get_productivity_stats`, `update_goals` | Completed tasks by day and week, karma, goals and vacation mode |
+| `get_account`, `get_backups` | Language, time zone and plan limits; list of backups |
+| `react_to_comment` | Add or remove an emoji reaction |
+| `get_location_reminders`, `create_location_reminder`, `update_location_reminder`, `delete_location_reminder` | Reminders at a place |
+| `create_email_address`, `disable_email_address` | Email address that adds tasks to a project or comments to a task |
+
+Left out on purpose: billing, API tokens, members and invitations, creating or deleting workspaces, account settings and public links to projects.
 
 History: these tools were first built in `github.com/Dzarlax-AI/personal-memory/internal/todoist`. The `/todoist` route still exists there as a transitional duplicate — consumers will be migrated to this bot's endpoint separately.
 
@@ -132,5 +149,6 @@ docker compose logs -f todoist-bot
 
 - **Todoist API v1** response format is `{"results":[...]}`. `unwrapResults` handles both that and plain-array responses.
 - **RE2 has no lookaround.** `ParseTaskMeta` uses `\b` plus `(^|\s)` with `$1` replacement to preserve boundary whitespace.
+- **Sync API** (`/sync`) is used only for what REST does not have. A command carries a UUID, so unlike a REST write it may be repeated. Its errors come in `sync_status` with HTTP 200. Order is set by `order_key` (fractional indexing); the `*_reorder` commands are deprecated.
 - **Media groups** are not a built-in concept in `go-telegram-bot-api/v5` — `enqueueMediaGroup` collects parts by `MediaGroupID` and flushes after `mediaGroupFlushDelay` (800ms).
 - **Shutdown** handles the updates already received, turns pending albums and buffers into tasks and waits for them up to 20s (give the container a stop grace period above that). The MCP server uses `http.Server.Shutdown` with a 10s timeout.
