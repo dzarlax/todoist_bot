@@ -227,3 +227,31 @@ func TestIsRetryable(t *testing.T) {
 		}
 	}
 }
+
+func TestClient_ListProjects_ReadsAllPages(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "200" {
+			t.Errorf("query: %s", r.URL.RawQuery)
+		}
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = w.Write([]byte(`{"results":[{"id":"1","name":"A"}],"next_cursor":"c2"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"id":"2","name":"B"}],"next_cursor":null}`))
+	})
+	projects, err := c.ListProjects(context.Background())
+	if err != nil || len(projects) != 2 || projects[1].Name != "B" {
+		t.Fatalf("%v, %v", projects, err)
+	}
+}
+
+func TestClient_EscapesIDs(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.EscapedPath(); got != "/tasks/..%2Fprojects%2F9/close" {
+			t.Errorf("path: %s", got)
+		}
+	})
+	if err := c.CompleteTask(context.Background(), "../projects/9"); err != nil {
+		t.Fatal(err)
+	}
+}

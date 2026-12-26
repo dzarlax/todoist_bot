@@ -10,7 +10,9 @@ import (
 // mediaInfo describes the Markdown rendering of a Telegram media attachment.
 //
 // For types with a file (photo/video/document/audio/voice/animation/sticker)
-// Link is the direct Telegram file URL and Type is the human label.
+// File names the Telegram file to upload to Todoist and Type is the human
+// label. A direct Telegram file URL must never reach a task: it contains the
+// bot token.
 // For types without a file (location/contact/poll/venue) the result is
 // pre-rendered into Rendered and the caller should inline it as-is.
 type mediaInfo struct {
@@ -19,9 +21,17 @@ type mediaInfo struct {
 	Rendered    string // pre-rendered markdown if IsDirect == true
 	Description string
 	IsDirect    bool
+	File        *attachment
 }
 
-// asMarkdown returns the `[type](url)` or Rendered representation for inlining.
+// attachment is a Telegram file to be attached to the created task.
+type attachment struct {
+	FileID string
+	Name   string // file name from Telegram, may be empty
+	Label  string // human label, e.g. "фото"
+}
+
+// asMarkdown returns the `[type]` marker of a file or the Rendered representation.
 func (m *mediaInfo) asMarkdown() string {
 	if m == nil {
 		return ""
@@ -29,13 +39,13 @@ func (m *mediaInfo) asMarkdown() string {
 	if m.Rendered != "" {
 		return m.Rendered
 	}
-	return fmt.Sprintf("[%s](%s)", m.Type, m.Link)
+	return "[" + m.Type + "]"
 }
 
-// getMediaLink inspects a message and returns media info, or nil if the message
+// getMedia inspects a message and returns media info, or nil if the message
 // has no supported media.
-func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, error) {
-	var fileID, mediaType, fileName string
+func getMedia(msg *tgbotapi.Message) *mediaInfo {
+	var fileID, mediaType, fileName, realName string
 
 	switch {
 	case len(msg.Photo) > 0:
@@ -44,6 +54,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 
 	case msg.Video != nil:
 		fileID = msg.Video.FileID
+		realName = msg.Video.FileName
 		mediaType = "видео"
 		if msg.Video.FileName != "" {
 			fileName = fmt.Sprintf(" (%s)", msg.Video.FileName)
@@ -51,6 +62,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 
 	case msg.Document != nil:
 		fileID = msg.Document.FileID
+		realName = msg.Document.FileName
 		mediaType = "документ"
 		if msg.Document.FileName != "" {
 			fileName = fmt.Sprintf(" (%s)", msg.Document.FileName)
@@ -58,6 +70,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 
 	case msg.Audio != nil:
 		fileID = msg.Audio.FileID
+		realName = msg.Audio.FileName
 		mediaType = "аудио"
 		var parts []string
 		if msg.Audio.Title != "" {
@@ -78,6 +91,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 
 	case msg.Animation != nil:
 		fileID = msg.Animation.FileID
+		realName = msg.Animation.FileName
 		mediaType = "анимация"
 		if msg.Animation.FileName != "" {
 			fileName = fmt.Sprintf(" (%s)", msg.Animation.FileName)
@@ -97,7 +111,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 			Link:     link,
 			Rendered: fmt.Sprintf("[локация](%s)", link),
 			IsDirect: true,
-		}, nil
+		}
 
 	case msg.Contact != nil:
 		nameParts := []string{}
@@ -114,7 +128,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 			Description: desc,
 			Rendered:    fmt.Sprintf("[контакт](tel:%s) — %s", msg.Contact.PhoneNumber, desc),
 			IsDirect:    true,
-		}, nil
+		}
 
 	case msg.Poll != nil:
 		options := make([]string, 0, len(msg.Poll.Options))
@@ -127,7 +141,7 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 			Description: desc,
 			Rendered:    "опрос — " + desc,
 			IsDirect:    true,
-		}, nil
+		}
 
 	case msg.Venue != nil:
 		loc := msg.Venue.Location
@@ -139,19 +153,18 @@ func getMediaLink(api *tgbotapi.BotAPI, msg *tgbotapi.Message) (*mediaInfo, erro
 			Description: desc,
 			Rendered:    fmt.Sprintf("[место](%s) — %s", link, desc),
 			IsDirect:    true,
-		}, nil
+		}
 
 	default:
-		return nil, nil
+		return nil
 	}
 
 	if fileID == "" {
-		return nil, nil
+		return nil
 	}
 
-	link, err := api.GetFileDirectURL(fileID)
-	if err != nil {
-		return nil, fmt.Errorf("get file url: %w", err)
+	return &mediaInfo{
+		Type: mediaType + fileName,
+		File: &attachment{FileID: fileID, Name: realName, Label: mediaType},
 	}
-	return &mediaInfo{Link: link, Type: mediaType + fileName}, nil
 }

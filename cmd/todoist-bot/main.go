@@ -39,6 +39,7 @@ func main() {
 	)
 
 	todoistClient := todoist.NewClient(cfg.TodoistToken)
+	todoistClient.SetRetries(cfg.MaxRetries, time.Duration(cfg.RetryDelayMs)*time.Millisecond)
 	projectCache := todoist.NewProjectCache(todoistClient, 10*time.Minute)
 
 	bot, err := telegram.NewBot(cfg, todoistClient, projectCache)
@@ -78,7 +79,11 @@ func main() {
 	}
 
 	// --- run bot + server -------------------------------------------------
-	go bot.Run(ctx)
+	botDone := make(chan struct{})
+	go func() {
+		defer close(botDone)
+		bot.Run(ctx)
+	}()
 
 	go func() {
 		slog.Info("http server listening", "addr", httpSrv.Addr)
@@ -96,4 +101,5 @@ func main() {
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "error", err)
 	}
+	<-botDone // the last buffered messages are now tasks
 }

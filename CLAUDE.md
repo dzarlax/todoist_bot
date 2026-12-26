@@ -23,6 +23,8 @@ Parsed in `internal/config/config.go`.
 | `PORT` | — | `3000` | HTTP port (`/health`, `/todoist`) |
 | `BOT_ADMIN` | — | — | Admin Telegram username (with or without `@`). Gates `/list`. |
 | `TIMER` | — | `5` | Seconds to buffer messages before creating a task |
+| `MAX_RETRIES` | — | `3` | Retries of Todoist reads after a temporary failure (writes are never repeated) |
+| `RETRY_DELAY` | — | `1000` | First retry delay in ms, doubles each time |
 | `AUTO_ADD_DUE_DATE` | — | `false` | `true` → every task gets today's date as due |
 | `PROJECT_USERS_<NAME>` | — | — | Map project `<NAME>` to users, e.g. `PROJECT_USERS_Work: "@alice,@bob"` |
 | `ALLOWED_USERNAMES` | — | — | Extra whitelisted usernames (comma-separated, `@` optional) |
@@ -38,12 +40,15 @@ internal/
   todoist/
     client.go               # HTTP client for Todoist REST API v1 (handles {results:[...]} wrapper)
     server.go               # mcp-go MCPServer wiring 11 tools
+    listcache.go            # 1-min cache of the projects and labels lists for MCP
+    compact.go              # short MCP answers, always below 44 KiB for lists
     cache.go                # 10-min TTL project name→id cache (bot side only)
   telegram/
     bot.go                  # polling loop, Bot type, graceful shutdown
     handlers.go             # command routing, message & media-group task pipelines
     buffer.go               # per-chat taskBuffer + per-groupID mediaGroupBuffer
-    media.go                # Telegram media → `[type](url)` markdown rendering
+    media.go                # Telegram media → `[type]` marker + file to attach
+    files.go                # Telegram file → Todoist upload + comment; token redaction
   formatter/                # ParseTaskMeta, FormatTextWithLinks, FindProjectNameForUser
   middleware/               # APIKeyAuth for /todoist
 ```
@@ -56,7 +61,7 @@ internal/
 2. **Access check:** `cfg.IsAllowed(username)`.
 3. **Commands vs data:** `msg.IsCommand()` → `handleCommand`; `MediaGroupID != ""` → `enqueueMediaGroup`; otherwise `handleMessage`.
 4. **Sender resolution:** `ForwardFrom` > `ForwardFromChat.Title` > `From.UserName`/full name.
-5. **Content rendering:** Text messages go through `formatter.FormatTextWithLinks`. Media → `getMediaLink` returning `[type](url)` markdown. Captions combine both.
+5. **Content rendering:** Text messages go through `formatter.FormatTextWithLinks`. Media → `getMedia` returning a `[type]` marker and the file to attach. Never put a direct Telegram file URL into a task or a log: it contains the bot token. Captions combine both.
 6. **Buffering:** First line sets priority/labels via `ParseTaskMeta`; subsequent lines appended. `time.AfterFunc` debounce timer fires `flushTaskBuffer`.
 7. **Task creation:** Project resolved via `ProjectCache.IDByName`. Falls back to "Inbox" with a user notification if no mapping. Posts a Russian confirmation on success.
 
@@ -71,7 +76,7 @@ Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServ
 | `create_label` | Create a personal label |
 | `update_label` | Update a personal label |
 | `delete_label` | Delete a personal label |
-| `get_tasks` | List tasks (optional `project_id`, `section_id`, `parent_id`, `label`, `filter`, `limit`) |
+| `get_tasks` | List tasks (optional `project_id`, `section_id`, `parent_id`, `label`, `filter`, `limit`, `cursor`; `label` not together with `filter`). Answers without empty and service fields and never above 44 KiB (`compact.go`), so that it fits the 64 KiB of the MCP Gateway. The Gateway trusts the read-only hint of `get_*` tools; a manual read review there is bound to the schema and goes stale when it changes |
 | `create_task` | Create a task (`content` required; optional `description`, `project_id`, `section_id`, `parent_id`, `due_string`/`due_date`, `priority`, `labels`) |
 | `update_task` | Update a task (`task_id` required; optional `labels`) |
 | `move_task` | Move a task to another project, section, or parent |
@@ -116,4 +121,4 @@ docker compose logs -f todoist-bot
 - **Todoist API v1** response format is `{"results":[...]}`. `unwrapResults` handles both that and plain-array responses.
 - **RE2 has no lookaround.** `ParseTaskMeta` uses `\b` plus `(^|\s)` with `$1` replacement to preserve boundary whitespace.
 - **Media groups** are not a built-in concept in `go-telegram-bot-api/v5` — `enqueueMediaGroup` collects parts by `MediaGroupID` and flushes after `mediaGroupFlushDelay` (800ms).
-- **Shutdown** flushes pending task buffers best-effort. The MCP server uses `http.Server.Shutdown` with a 10s timeout.
+- **Shutdown** handles the updates already received, turns pending albums and buffers into tasks and waits for them up to 20s (give the container a stop grace period above that). The MCP server uses `http.Server.Shutdown` with a 10s timeout.

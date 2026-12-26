@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 )
 
 func callToolRequest(args map[string]any) mcp.CallToolRequest {
@@ -155,5 +157,55 @@ func TestMCPServer_MoveTask_RejectsConflictingParentArgs(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Fatalf("expected tool error, got %+v", result)
+	}
+}
+
+func TestMCPServer_GetTasks_FilterKeepsOtherConditions(t *testing.T) {
+	client, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/tasks/filter" || q.Get("query") != "today | overdue" || q.Get("project_id") != "p1" ||
+			q.Get("cursor") != "c1" || q.Get("limit") != "200" {
+			t.Errorf("request: %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	})
+	srv := NewMCPServer(client)
+	args := map[string]any{"filter": "today | overdue", "project_id": "p1", "cursor": "c1", "limit": 500.0}
+	if res, err := srv.getTasks(context.Background(), callToolRequest(args)); err != nil || res.IsError {
+		t.Fatal(res, err)
+	}
+	args["label"] = "home"
+	if res, _ := srv.getTasks(context.Background(), callToolRequest(args)); !res.IsError {
+		t.Error("filter with label accepted")
+	}
+}
+
+func TestMCPServer_UpdateTask_ClearsDescription(t *testing.T) {
+	var body string
+	client, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = w.Write([]byte(`{"id":"1"}`))
+	})
+	srv := NewMCPServer(client)
+	res, _ := srv.updateTask(context.Background(), callToolRequest(map[string]any{"task_id": "1", "description": ""}))
+	if res.IsError || body != `{"description":""}` {
+		t.Errorf("%q %v", body, res)
+	}
+	body = ""
+	res, _ = srv.updateTask(context.Background(), callToolRequest(map[string]any{"task_id": "1"}))
+	if !res.IsError || body != "" {
+		t.Errorf("empty update sent: %q", body)
+	}
+}
+
+func TestMCPServer_OnlyReadsAreMarkedReadOnly(t *testing.T) {
+	srv := server.NewMCPServer("test", "1")
+	NewMCPServer(NewClient("token")).RegisterTools(srv)
+	for name, tool := range srv.ListTools() {
+		hint := tool.Tool.Annotations.ReadOnlyHint
+		if got := hint != nil && *hint; got != strings.HasPrefix(name, "get_") {
+			t.Errorf("%s: read-only %v", name, got)
+		}
 	}
 }

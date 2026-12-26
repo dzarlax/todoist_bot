@@ -3,6 +3,7 @@ services:
     image: ghcr.io/dzarlax/todoist-bot:latest
     container_name: todoist-bot
     restart: always
+    stop_grace_period: 30s   # lets the bot save buffered messages as tasks
     environment:
       # --- required tokens ---
       TELEGRAM_TOKEN: "your-telegram-bot-token"

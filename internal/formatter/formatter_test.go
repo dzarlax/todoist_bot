@@ -100,3 +100,14 @@ func TestFormatTextWithLinks_TextLinkEntity(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestFormatTextWithLinks_OffsetsAfterEmoji(t *testing.T) {
+	entities := []tgbotapi.MessageEntity{
+		{Type: "text_link", Offset: 5, Length: 5, URL: "https://a.example"},
+		{Type: "text_link", Offset: 14, Length: 3, URL: "https://b.example"},
+	}
+	want := "😀😀 [click](https://a.example) 😀 [now](https://b.example)"
+	if got := FormatTextWithLinks("😀😀 click 😀 now", entities); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
