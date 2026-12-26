@@ -69,7 +69,7 @@ func (c *Client) cachedAll(ctx context.Context, path string) ([]byte, error) {
 
 func (c *Client) freshAll(ctx context.Context, path string) ([]byte, error) {
 	version := c.lists.version(path)
-	data, err := c.getAll(ctx, path)
+	data, err := c.getAll(ctx, path, nil)
 	if err == nil {
 		c.lists.put(path, version, data)
 	}

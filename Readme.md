@@ -49,7 +49,7 @@ Originally a Node.js bot; rewritten in Go (2026-04) with the MCP server merged i
 - **Auto-whitelist**: Users listed in `PROJECT_USERS_*` are automatically whitelisted — no duplicate config.
 - **Bot-admin role**: One user is admin via `BOT_ADMIN`. Only they can run `/list`.
 - **Optional due date**: `AUTO_ADD_DUE_DATE=true` → every new task gets today's date.
-- **Embedded MCP server**: `/todoist` endpoint with 11 tools, `X-API-Key` protected. Call it from `personal-assistant`, Claude Desktop, or any MCP client.
+- **Embedded MCP server**: `/todoist` endpoint with 33 tools, `X-API-Key` protected. Call it from `personal-assistant`, Claude Desktop, or any MCP client.
 - **Docker-ready**: Single static binary (~11 MB), alpine image, GitHub Actions builds & pushes to GHCR.
 
 ## Why Go?
@@ -135,7 +135,7 @@ Files (up to 20 MB, the Telegram limit for bots, and up to the upload limit of y
 
 The `/todoist` endpoint uses `mcp-go`'s Streamable HTTP transport and is protected by `X-API-Key`.
 
-**11 tools exposed:**
+**33 tools exposed:**
 
 | Tool | Purpose |
 |---|---|
@@ -150,6 +150,15 @@ The `/todoist` endpoint uses `mcp-go`'s Streamable HTTP transport and is protect
 | `move_task` | Move a task to another project, section, or parent (`task_id` required) |
 | `delete_task` | Delete a task |
 | `complete_task` | Mark a task complete |
+| `get_task` | Get one active task with its whole description |
+| `get_completed_tasks` | Completed tasks for a period (`since`, `until`, `by` completion or due date, `project_id`, `section_id`, `parent_id`, `filter`, `limit`, `cursor`) |
+| `reopen_task` | Reopen a completed task |
+| `quick_add_task` | Create a task from one line in Quick Add syntax |
+| `get_collaborators` | People of a shared project, for `assignee_id` |
+| `create_project`, `update_project`, `archive_project`, `delete_project` | Manage projects |
+| `get_sections`, `create_section`, `update_section`, `archive_section`, `delete_section` | Manage sections |
+| `get_comments`, `create_comment`, `update_comment`, `delete_comment` | Comments of tasks and projects, with files (`file_name` + `file_base64`) |
+| `get_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | Reminders, relative (`minutes_before`) or absolute (`at`) |
 
 **Example `mcp.json` entry** for Claude Desktop or `personal-assistant`:
 

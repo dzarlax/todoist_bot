@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -161,8 +162,9 @@ func unwrapResults(data []byte) (json.RawMessage, error) {
 // --- raw calls used by MCP ---
 
 // getAll reads every page of a list and answers in the shape of a single page.
-func (c *Client) getAll(ctx context.Context, path string) ([]byte, error) {
+func (c *Client) getAll(ctx context.Context, path string, query url.Values) ([]byte, error) {
 	values := url.Values{"limit": {fmt.Sprint(maxPageSize)}}
+	maps.Copy(values, query)
 	all := []json.RawMessage{}
 	for range maxPages {
 		data, err := c.do(ctx, http.MethodGet, path+"?"+values.Encode(), nil)
@@ -174,12 +176,13 @@ func (c *Client) getAll(ctx context.Context, path string) ([]byte, error) {
 		}
 		var page struct {
 			Results    []json.RawMessage `json:"results"`
+			Sections   []json.RawMessage `json:"sections"` // archived sections
 			NextCursor string            `json:"next_cursor"`
 		}
 		if err := json.Unmarshal(data, &page); err != nil {
 			return nil, err
 		}
-		all = append(all, page.Results...)
+		all = append(append(all, page.Results...), page.Sections...)
 		if page.NextCursor == "" {
 			return json.Marshal(map[string]any{"results": all, "next_cursor": nil})
 		}
