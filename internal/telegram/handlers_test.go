@@ -67,7 +67,10 @@ func TestTask_ProjectAndToday(t *testing.T) {
 	m.Text = "buy milk"
 	b.handleUpdate(context.Background(), tgbotapi.Update{Message: m})
 	b.flushAll()
-	if len(f.tasks) != 1 || f.tasks[0]["due_string"] != "today" || f.tasks[0]["due_lang"] != "en" || f.tasks[0]["due_date"] != nil {
+	if len(f.tasks) != 1 || f.tasks[0]["content"] != "alice: buy milk" || f.tasks[0]["labels"] != nil {
+		t.Fatalf("task: %v", f.tasks)
+	}
+	if f.tasks[0]["due_string"] != "today" || f.tasks[0]["due_lang"] != "en" || f.tasks[0]["due_date"] != nil {
 		t.Errorf("task: %v", f.tasks)
 	}
 	if len(f.chat) != 1 || !strings.Contains(f.chat[0], `добавлена в "Inbox"`) {
