@@ -91,7 +91,7 @@ func (s *MCPServer) registerOtherTools(srv *server.MCPServer) {
 	addTool(srv, "update_goals", s.updateGoals, text("Change the daily and weekly task goals, or vacation mode, which protects streaks."),
 		num("daily_goal", "Tasks per day"), num("weekly_goal", "Tasks per week"), flag("vacation_mode", "Turn vacation mode on or off"))
 	addTool(srv, "get_account", s.getAccount, text("Get the user's ID, language, time zone and the limits of the plan. A missing feature is not in the plan."), readOnly)
-	addTool(srv, "get_backups", s.getBackups, text("List the automatic backups. Downloading needs the user's own sign-in."), readOnly)
+	addTool(srv, "get_backups", s.getBackups, text("List the automatic backups. Downloading needs the user's own sign-in. Todoist refuses the list to accounts with two-factor authentication."), readOnly)
 
 	// --- the rest of tasks and comments ---
 	addTool(srv, "react_to_comment", s.react, text("Add an emoji reaction of the user to a comment, or remove it."), additive,
@@ -494,6 +494,10 @@ func (s *MCPServer) getActivity(ctx context.Context, a args) (string, error) {
 	since, until, err := s.period(ctx, a)
 	if err != nil {
 		return "", err
+	}
+	if strParam(a, "since") == "" {
+		// Free plans refuse anything older than exactly 7 days.
+		since = since.Add(10 * time.Minute)
 	}
 	q.Set("date_from", since.Format(time.RFC3339))
 	q.Set("date_to", until.Format(time.RFC3339))

@@ -15,7 +15,7 @@ func TestOtherTools_Requests(t *testing.T) {
 	b.answers["/folders/7"] = `{"id":"7","workspace_id":"5"}`
 	b.answers["/tasks/t2"] = `{"id":"t2","project_id":"p"}`
 	b.answers["/tasks"] = `{"results":[{"id":"t1","order_key":"a1","project_id":"p"},{"id":"t2","order_key":"a2","project_id":"p"},{"id":"sub","order_key":"a0","project_id":"p","parent_id":"t1"}]}`
-	b.answers["/projects"] = `{"results":[{"id":"p1","order_key":"a0"},{"id":"p2","order_key":"a5"}]}`
+	b.answers["/projects"] = `{"results":[{"id":"p1","order_key":"a0"},{"id":"p2","order_key":"a5"},{"id":"team","order_key":null,"workspace_id":"5"}]}`
 	sync := func(kind string, a args) args { return args{kind: map[string]any(a)} }
 	for _, tc := range []struct {
 		tool   string
@@ -205,6 +205,12 @@ func TestGetActivity(t *testing.T) {
 	}
 	if len(text) > maxListBytes || !strings.Contains(text, `"since":"2026-12-01T00:00:00+01:00"`) || !strings.Contains(text, `"note"`) || strings.Contains(text, "extra_data_id") {
 		t.Errorf("%d bytes: %.300s", len(text), text)
+	}
+
+	b.call("get_activity", nil)
+	since, err := time.Parse(time.RFC3339, b.requests[0].query.Get("date_from"))
+	if age := time.Since(since); err != nil || age >= 7*24*time.Hour || age < 6*24*time.Hour {
+		t.Errorf("default period starts %s ago, %v", age, err)
 	}
 }
 
