@@ -33,6 +33,10 @@ func parseList(data []byte) (list map[string]any, items []map[string]any, ok boo
 	if d.Decode(&list) != nil {
 		return nil, nil, false
 	}
+	if items, completed := list["items"]; completed { // completed tasks
+		list["results"] = items
+		delete(list, "items")
+	}
 	raw, ok := list["results"].([]any)
 	if !ok {
 		return nil, nil, false
@@ -113,11 +117,51 @@ func compactTaskList(data []byte) string {
 	if len(tasks) > fullDescriptions && shorten(tasks, "description", shortDescription) {
 		list["note"] = shortenedListsNote
 	}
+	return fit(list, tasks, []step{{"description", 1000}, {"description", shortDescription}, {"description", 0}, {"content", shortContent}})
+}
+
+// compactCommentList does the same for comments, whose content is the text.
+func compactCommentList(data []byte) string {
+	list, comments, ok := parseList(data)
+	if !ok {
+		return formatJSON(data)
+	}
+	for _, c := range comments {
+		dropThumbnails(c)
+	}
+	return fit(list, comments, []step{{"content", 2000}, {"content", 500}, {"content", shortContent}})
+}
+
+func compactComment(data []byte) string {
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil || m == nil {
+		return formatJSON(data)
+	}
+	dropThumbnails(m)
+	return compactObject([]byte(compactJSON(m)))
+}
+
+// dropThumbnails keeps of an attachment what is needed to open the file.
+func dropThumbnails(comment map[string]any) {
+	file, _ := comment["file_attachment"].(map[string]any)
+	for k := range file {
+		if !slices.Contains([]string{"file_name", "file_type", "file_url", "file_size", "resource_type", "url", "title"}, k) {
+			delete(file, k)
+		}
+	}
+}
+
+// step shortens one text field of every entry; limit 0 removes it.
+type step struct {
+	field string
+	limit int
+}
+
+// fit applies the steps until the list is below maxListBytes, and at last
+// leaves out entries.
+func fit(list map[string]any, tasks []map[string]any, steps []step) string {
 	out := compactJSON(list)
-	for _, step := range []struct {
-		field string
-		limit int
-	}{{"description", 1000}, {"description", shortDescription}, {"description", 0}, {"content", shortContent}} {
+	for _, step := range steps {
 		if len(out) <= maxListBytes {
 			return out
 		}
@@ -141,7 +185,7 @@ func compactTaskList(data []byte) string {
 }
 
 func fewerTasksNote(kept, total int) string {
-	return fmt.Sprintf("Only the first %d of %d tasks fit. To read all, repeat with limit %d and follow next_cursor. Long texts are shortened (…).", kept, total, max(kept, 1))
+	return fmt.Sprintf("Only the first %d of %d entries fit. To read all, repeat with limit %d and follow next_cursor. Long texts are shortened (…).", kept, total, max(kept, 1))
 }
 
 // shorten cuts a text field of the tasks to limit characters, or removes it

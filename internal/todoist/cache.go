@@ -15,6 +15,7 @@ type ProjectCache struct {
 	projects   []Project
 	byNameLC   map[string]string
 	fetchedAt  time.Time
+	version    int // of the client's projects list, changes with every MCP edit
 }
 
 func NewProjectCache(client *Client, ttl time.Duration) *ProjectCache {
@@ -22,6 +23,7 @@ func NewProjectCache(client *Client, ttl time.Duration) *ProjectCache {
 }
 
 func (c *ProjectCache) refresh(ctx context.Context) error {
+	version := c.client.lists.version("/projects")
 	projects, err := c.client.ListProjects(ctx)
 	if err != nil {
 		return err
@@ -33,12 +35,13 @@ func (c *ProjectCache) refresh(ctx context.Context) error {
 	c.projects = projects
 	c.byNameLC = byName
 	c.fetchedAt = time.Now()
+	c.version = version
 	return nil
 }
 
 // ensure guarantees cache is fresh (≤ ttl old). Caller must hold c.mu.
 func (c *ProjectCache) ensure(ctx context.Context) error {
-	if c.byNameLC != nil && time.Since(c.fetchedAt) < c.ttl {
+	if c.byNameLC != nil && time.Since(c.fetchedAt) < c.ttl && c.version == c.client.lists.version("/projects") {
 		return nil
 	}
 	return c.refresh(ctx)

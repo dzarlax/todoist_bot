@@ -39,7 +39,8 @@ internal/
   config/                   # env parsing, whitelist derivation, IsAllowed/IsAdmin
   todoist/
     client.go               # HTTP client for Todoist REST API v1 (handles {results:[...]} wrapper)
-    server.go               # mcp-go MCPServer wiring 11 tools
+    server.go               # MCP tools for tasks and labels
+    tools.go                # MCP tools for sections, comments, reminders, projects, completed tasks
     listcache.go            # 1-min cache of the projects and labels lists for MCP
     compact.go              # short MCP answers, always below 44 KiB for lists
     cache.go                # 10-min TTL project name→id cache (bot side only)
@@ -67,21 +68,30 @@ internal/
 
 ## MCP Server
 
-Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServer`. Protected by `APIKeyAuth(cfg.APIKey)`. Eleven tools:
+Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServer`. Protected by `APIKeyAuth(cfg.APIKey)`. 33 tools (`server.go` has the original ones, `tools.go` the rest):
 
 | Tool | Purpose |
 |---|---|
-| `get_projects` | List all Todoist projects |
+| `get_projects` | List all Todoist projects (`archived`) |
 | `get_labels` | List all labels |
 | `create_label` | Create a personal label |
 | `update_label` | Update a personal label |
 | `delete_label` | Delete a personal label |
 | `get_tasks` | List tasks (optional `project_id`, `section_id`, `parent_id`, `label`, `filter`, `limit`, `cursor`; `label` not together with `filter`). Answers without empty and service fields and never above 44 KiB (`compact.go`), so that it fits the 64 KiB of the MCP Gateway. The Gateway trusts the read-only hint of `get_*` tools; a manual read review there is bound to the schema and goes stale when it changes |
-| `create_task` | Create a task (`content` required; optional `description`, `project_id`, `section_id`, `parent_id`, `due_string`/`due_date`, `priority`, `labels`) |
-| `update_task` | Update a task (`task_id` required; optional `labels`) |
+| `create_task` | Create a task (`content` required; optional `description`, `project_id`, `section_id`, `parent_id`, `due_string`/`due_date`/`due_datetime`, `due_lang`, `deadline_date`, `duration`, `assignee_id`, `priority`, `labels`) |
+| `update_task` | Update a task (`task_id` required; the fields of `create_task`, and `clear_deadline`, `clear_duration`, `clear_assignee`) |
 | `move_task` | Move a task to another project, section, or parent |
 | `delete_task` | Delete a task |
 | `complete_task` | Mark task complete |
+| `get_task` | Get one active task with its whole description |
+| `get_completed_tasks` | Completed tasks for a period (`since`, `until`, `by` completion or due date, `project_id`, `section_id`, `parent_id`, `filter`, `limit`, `cursor`) |
+| `reopen_task` | Reopen a completed task |
+| `quick_add_task` | Create a task from one line in Quick Add syntax |
+| `get_collaborators` | People of a shared project, for `assignee_id` |
+| `create_project`, `update_project`, `archive_project`, `delete_project` | Manage projects |
+| `get_sections`, `create_section`, `update_section`, `archive_section`, `delete_section` | Manage sections |
+| `get_comments`, `create_comment`, `update_comment`, `delete_comment` | Comments of tasks and projects, with files (`file_name` + `file_base64`) |
+| `get_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | Reminders, relative (`minutes_before`) or absolute (`at`) |
 
 History: these tools were first built in `github.com/Dzarlax-AI/personal-memory/internal/todoist`. The `/todoist` route still exists there as a transitional duplicate — consumers will be migrated to this bot's endpoint separately.
 

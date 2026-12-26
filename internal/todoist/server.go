@@ -30,6 +30,7 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 	srv.AddTool(mcp.NewTool("get_projects",
 		mcp.WithDescription("List all Todoist projects."),
 		readOnly,
+		mcp.WithBoolean("archived", mcp.Description("List archived projects instead of active ones")),
 	), s.getProjects)
 
 	srv.AddTool(mcp.NewTool("get_labels",
@@ -80,17 +81,32 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 		mcp.WithString("parent_id", mcp.Description("Parent task ID for creating a subtask")),
 		mcp.WithString("due_string", mcp.Description("Natural language due date (e.g. 'tomorrow')")),
 		mcp.WithString("due_date", mcp.Description("Absolute due date YYYY-MM-DD")),
+		mcp.WithString("due_datetime", mcp.Description("Absolute due date and time, e.g. 2027-01-10T15:00:00 in the user's time zone")),
+		mcp.WithString("due_lang", mcp.Description("Language of due_string, e.g. 'ru' (default en)")),
+		mcp.WithString("deadline_date", mcp.Description("Deadline YYYY-MM-DD: by when it must be done, unlike the due date")),
+		mcp.WithNumber("duration", mcp.Description("How long the task takes; needs a due time")),
+		mcp.WithString("duration_unit", mcp.Description("minute (default) or day"), mcp.Enum("minute", "day")),
+		mcp.WithString("assignee_id", mcp.Description("User ID from get_collaborators, in a shared project")),
 		mcp.WithNumber("priority", mcp.Description("1 (normal) to 4 (urgent)")),
 		mcp.WithArray("labels", mcp.Description("Todoist label names"), mcp.WithStringItems()),
 	), s.createTask)
 
 	srv.AddTool(mcp.NewTool("update_task",
-		mcp.WithDescription("Update an existing Todoist task."),
+		mcp.WithDescription("Update an existing Todoist task. A new due date replaces a recurrence: to keep it, send the whole rule, e.g. 'every monday at 9'."),
 		mcp.WithString("task_id", mcp.Description("Task ID"), mcp.Required()),
 		mcp.WithString("content", mcp.Description("New title")),
 		mcp.WithString("description", mcp.Description("New description; an empty string clears it")),
 		mcp.WithString("due_string", mcp.Description("New due date (natural language); 'no date' removes it")),
 		mcp.WithString("due_date", mcp.Description("New absolute due date YYYY-MM-DD")),
+		mcp.WithString("due_datetime", mcp.Description("Absolute due date and time, e.g. 2027-01-10T15:00:00 in the user's time zone")),
+		mcp.WithString("due_lang", mcp.Description("Language of due_string, e.g. 'ru' (default en)")),
+		mcp.WithString("deadline_date", mcp.Description("Deadline YYYY-MM-DD: by when it must be done, unlike the due date")),
+		mcp.WithNumber("duration", mcp.Description("How long the task takes; needs a due time")),
+		mcp.WithString("duration_unit", mcp.Description("minute (default) or day"), mcp.Enum("minute", "day")),
+		mcp.WithString("assignee_id", mcp.Description("User ID from get_collaborators, in a shared project")),
+		mcp.WithBoolean("clear_deadline", mcp.Description("Remove the deadline")),
+		mcp.WithBoolean("clear_duration", mcp.Description("Remove the duration")),
+		mcp.WithBoolean("clear_assignee", mcp.Description("Unassign the task")),
 		mcp.WithNumber("priority", mcp.Description("New priority (1-4)")),
 		mcp.WithArray("labels", mcp.Description("Todoist label names"), mcp.WithStringItems()),
 	), s.updateTask)
@@ -114,10 +130,16 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 		mcp.WithDescription("Complete a Todoist task."),
 		mcp.WithString("task_id", mcp.Description("Task ID"), mcp.Required()),
 	), s.completeTask)
+
+	s.registerEverydayTools(srv)
 }
 
-func (s *MCPServer) getProjects(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	data, err := s.client.GetProjects(ctx)
+func (s *MCPServer) getProjects(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	get := s.client.GetProjects
+	if boolParam(req.GetArguments(), "archived") {
+		get = func(ctx context.Context) ([]byte, error) { return s.client.getAll(ctx, "/projects/archived", nil) }
+	}
+	data, err := get(ctx)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -221,6 +243,9 @@ func (s *MCPServer) createTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	if labels, ok := stringSliceParam(args, "labels"); ok {
 		task["labels"] = labels
 	}
+	if err := addTaskDetails(task, args); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 
 	data, err := s.client.CreateTask(ctx, task)
 	if err != nil {
@@ -246,6 +271,12 @@ func (s *MCPServer) updateTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	}
 	if labels, ok := stringSliceParam(args, "labels"); ok {
 		update["labels"] = labels
+	}
+	if err := addTaskDetails(update, args); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if err := clearTaskDetails(update, args); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
 	}
 	if len(update) == 0 {
 		return mcp.NewToolResultError("at least one task field is required"), nil
