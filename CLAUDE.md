@@ -23,6 +23,8 @@ Parsed in `internal/config/config.go`.
 | `PORT` | — | `3000` | HTTP port (`/health`, `/todoist`) |
 | `BOT_ADMIN` | — | — | Admin Telegram username (with or without `@`). Gates `/list`. |
 | `TIMER` | — | `5` | Seconds to buffer messages before creating a task |
+| `MAX_RETRIES` | — | `3` | Retries of Todoist reads after a temporary failure (writes are never repeated) |
+| `RETRY_DELAY` | — | `1000` | First retry delay in ms, doubles each time |
 | `AUTO_ADD_DUE_DATE` | — | `false` | `true` → every task gets today's date as due |
 | `PROJECT_USERS_<NAME>` | — | — | Map project `<NAME>` to users, e.g. `PROJECT_USERS_Work: "@alice,@bob"` |
 | `ALLOWED_USERNAMES` | — | — | Extra whitelisted usernames (comma-separated, `@` optional) |
@@ -38,6 +40,8 @@ internal/
   todoist/
     client.go               # HTTP client for Todoist REST API v1 (handles {results:[...]} wrapper)
     server.go               # mcp-go MCPServer wiring 11 tools
+    listcache.go            # 1-min cache of the projects and labels lists for MCP
+    compact.go              # short MCP answers, always below 44 KiB for lists
     cache.go                # 10-min TTL project name→id cache (bot side only)
   telegram/
     bot.go                  # polling loop, Bot type, graceful shutdown

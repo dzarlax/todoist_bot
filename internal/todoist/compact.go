@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -41,21 +42,63 @@ func parseList(data []byte) (list map[string]any, items []map[string]any, ok boo
 		if items[i], ok = x.(map[string]any); !ok {
 			return nil, nil, false
 		}
-		for _, k := range serviceFields {
-			delete(items[i], k)
-		}
-		dropEmpty(items[i])
+		dropService(items[i])
 	}
 	list["results"] = items
 	return list, items, true
 }
 
-// compactList returns a list without empty and service fields as compact JSON.
+func dropService(m map[string]any) {
+	for _, k := range serviceFields {
+		delete(m, k)
+	}
+	dropEmpty(m)
+	if due, ok := m["due"].(map[string]any); ok {
+		delete(due, "lang")
+		dropEmpty(due)
+	}
+}
+
+// compactObject returns one task or label without empty and service fields.
+func compactObject(data []byte) string {
+	var m map[string]any
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if d.Decode(&m) != nil || m == nil {
+		return formatJSON(data)
+	}
+	dropService(m)
+	return compactJSON(m)
+}
+
+// compactList returns projects or labels without empty and service fields. A
+// list above maxListBytes keeps only names and structure, and then is cut.
 func compactList(data []byte) string {
-	list, _, ok := parseList(data)
+	list, items, ok := parseList(data)
 	if !ok {
 		return formatJSON(data)
 	}
+	out := compactJSON(list)
+	if len(out) <= maxListBytes {
+		return out
+	}
+	for _, m := range items {
+		for k := range m {
+			if !slices.Contains([]string{"id", "name", "parent_id", "folder_id", "workspace_id"}, k) {
+				delete(m, k)
+			}
+		}
+	}
+	list["note"] = "Only names and structure, because the list is long."
+	if out = compactJSON(list); len(out) <= maxListBytes {
+		return out
+	}
+	kept := sort.Search(len(items), func(n int) bool {
+		list["results"] = items[:n+1]
+		return len(compactJSON(list))+100 > maxListBytes // room for the longer note
+	})
+	list["results"] = items[:kept]
+	list["note"] = fmt.Sprintf("Only the first %d of %d entries fit, with names and structure only.", kept, len(items))
 	return compactJSON(list)
 }
 
@@ -66,12 +109,6 @@ func compactTaskList(data []byte) string {
 	list, tasks, ok := parseList(data)
 	if !ok {
 		return formatJSON(data)
-	}
-	for _, t := range tasks {
-		if due, ok := t["due"].(map[string]any); ok {
-			delete(due, "lang")
-			dropEmpty(due)
-		}
 	}
 	if len(tasks) > fullDescriptions && shorten(tasks, "description", shortDescription) {
 		list["note"] = shortenedListsNote

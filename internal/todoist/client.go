@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -18,6 +19,9 @@ const (
 
 	requestTimeout = 15 * time.Second
 	uploadTimeout  = 2 * time.Minute
+	readTimeout    = 30 * time.Second // all attempts of one read together
+
+	maxErrorBody = 2 << 10
 
 	maxPageSize = 200 // Todoist answers 400 above it
 	maxPages    = 50
@@ -27,6 +31,10 @@ type Client struct {
 	token      string
 	baseURL    string
 	httpClient *http.Client
+	lists      listCache
+
+	retries    int
+	retryDelay time.Duration
 }
 
 func NewClient(token string) *Client {
@@ -38,16 +46,54 @@ func NewClientWithBaseURL(token, baseURL string) *Client {
 	return &Client{token: token, baseURL: baseURL, httpClient: &http.Client{}}
 }
 
+// SetRetries makes reads repeat after a temporary failure, at most n times.
+// The delay doubles with every attempt. Call it before the client is used.
+func (c *Client) SetRetries(n int, delay time.Duration) {
+	c.retries, c.retryDelay = max(n, 0), max(delay, 0)
+}
+
 type httpError struct {
 	StatusCode int
 	Body       string
+	RetryAfter time.Duration
 }
 
 func (e *httpError) Error() string {
 	return fmt.Sprintf("todoist api: status %d: %s", e.StatusCode, e.Body)
 }
 
+// do makes a JSON request. Only reads are repeated: Todoist has no idempotency
+// key for REST, so a repeated write could create a second task.
 func (c *Client) do(ctx context.Context, method, path string, body interface{}) ([]byte, error) {
+	if method != http.MethodGet {
+		return c.doOnce(ctx, method, path, body)
+	}
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	delay := c.retryDelay
+	for attempt := 0; ; attempt++ {
+		data, err := c.doOnce(ctx, method, path, body)
+		if err == nil || attempt >= c.retries || ctx.Err() != nil || !IsRetryable(err) {
+			return data, err
+		}
+		wait := delay
+		var he *httpError
+		if errors.As(err, &he) {
+			wait = max(wait, he.RetryAfter)
+		}
+		if deadline, _ := ctx.Deadline(); time.Until(deadline) <= wait {
+			return nil, err // no time left for another attempt
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(wait):
+		}
+		delay *= 2
+	}
+}
+
+func (c *Client) doOnce(ctx context.Context, method, path string, body interface{}) ([]byte, error) {
 	var reqBody io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -83,7 +129,12 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, req
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, &httpError{StatusCode: resp.StatusCode, Body: string(respBody)}
+		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return nil, &httpError{
+			StatusCode: resp.StatusCode,
+			Body:       string(respBody[:min(len(respBody), maxErrorBody)]),
+			RetryAfter: time.Duration(max(seconds, 0)) * time.Second,
+		}
 	}
 	return respBody, nil
 }
@@ -138,22 +189,25 @@ func (c *Client) getAll(ctx context.Context, path string) ([]byte, error) {
 }
 
 func (c *Client) GetProjects(ctx context.Context) ([]byte, error) {
-	return c.getAll(ctx, "/projects")
+	return c.cachedAll(ctx, "/projects")
 }
 
 func (c *Client) GetLabels(ctx context.Context) ([]byte, error) {
-	return c.getAll(ctx, "/labels")
+	return c.cachedAll(ctx, "/labels")
 }
 
 func (c *Client) CreateLabel(ctx context.Context, label map[string]interface{}) ([]byte, error) {
+	defer c.lists.invalidate("/labels") // also after an error: the change may have been made
 	return c.do(ctx, http.MethodPost, "/labels", label)
 }
 
 func (c *Client) UpdateLabel(ctx context.Context, labelID string, update map[string]interface{}) ([]byte, error) {
+	defer c.lists.invalidate("/labels")
 	return c.do(ctx, http.MethodPost, "/labels/"+url.PathEscape(labelID), update)
 }
 
 func (c *Client) DeleteLabel(ctx context.Context, labelID string) error {
+	defer c.lists.invalidate("/labels")
 	_, err := c.do(ctx, http.MethodDelete, "/labels/"+url.PathEscape(labelID), nil)
 	return err
 }
@@ -285,8 +339,9 @@ type Task struct {
 	} `json:"due"`
 }
 
+// ListProjects always asks Todoist: ProjectCache keeps the result itself.
 func (c *Client) ListProjects(ctx context.Context) ([]Project, error) {
-	data, err := c.GetProjects(ctx)
+	data, err := c.freshAll(ctx, "/projects")
 	if err != nil {
 		return nil, err
 	}

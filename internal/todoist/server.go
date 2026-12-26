@@ -1,6 +1,7 @@
 package todoist
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -146,7 +147,7 @@ func (s *MCPServer) createLabel(ctx context.Context, req mcp.CallToolRequest) (*
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactObject(data)), nil
 }
 
 func (s *MCPServer) updateLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -167,7 +168,7 @@ func (s *MCPServer) updateLabel(ctx context.Context, req mcp.CallToolRequest) (*
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactObject(data)), nil
 }
 
 func (s *MCPServer) deleteLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -225,7 +226,7 @@ func (s *MCPServer) createTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactObject(data)), nil
 }
 
 func (s *MCPServer) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -254,7 +255,7 @@ func (s *MCPServer) updateTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactObject(data)), nil
 }
 
 func (s *MCPServer) moveTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -291,7 +292,7 @@ func (s *MCPServer) moveTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactObject(data)), nil
 }
 
 func (s *MCPServer) addCurrentTaskProjectIfNeeded(ctx context.Context, taskID string, move map[string]interface{}) error {
@@ -416,14 +417,11 @@ func addRawFields(dst map[string]interface{}, args map[string]interface{}, keys 
 	}
 }
 
+// formatJSON returns the data without whitespace, or as it is if it isn't JSON.
 func formatJSON(data []byte) string {
-	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	var b bytes.Buffer
+	if json.Compact(&b, data) != nil {
 		return string(data)
 	}
-	pretty, err := json.MarshalIndent(parsed, "", "  ")
-	if err != nil {
-		return string(data)
-	}
-	return string(pretty)
+	return b.String()
 }

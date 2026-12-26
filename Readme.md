@@ -77,7 +77,7 @@ Parsed in `internal/config/config.go`. All values come from environment variable
 | `AUTO_ADD_DUE_DATE` | — | `false` | `true` → every task gets today's date as due |
 | `PROJECT_USERS_<NAME>` | — | — | Map project `<NAME>` to users, e.g. `PROJECT_USERS_Work="@alice,@bob"` |
 | `ALLOWED_USERNAMES` | — | — | Extra whitelisted usernames, comma-separated, `@` optional |
-| `MAX_RETRIES` | — | `3` | Retries for transient Todoist API failures (429, 5xx) |
+| `MAX_RETRIES` | — | `3` | Retries of Todoist **reads** after a temporary failure (network, 429, 5xx), within 30 s in total. Writes are never repeated, so that no duplicate task appears |
 | `RETRY_DELAY` | — | `1000` | Initial retry backoff in ms (doubles each attempt) |
 
 **Access control notes:**

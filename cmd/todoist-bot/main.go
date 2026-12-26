@@ -39,6 +39,7 @@ func main() {
 	)
 
 	todoistClient := todoist.NewClient(cfg.TodoistToken)
+	todoistClient.SetRetries(cfg.MaxRetries, time.Duration(cfg.RetryDelayMs)*time.Millisecond)
 	projectCache := todoist.NewProjectCache(todoistClient, 10*time.Minute)
 
 	bot, err := telegram.NewBot(cfg, todoistClient, projectCache)
