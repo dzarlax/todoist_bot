@@ -136,6 +136,7 @@ type sibling struct {
 	ProjectID string `json:"project_id"`
 	SectionID string `json:"section_id"`
 	ParentID  string `json:"parent_id"`
+	Workspace string `json:"workspace_id"`
 }
 
 // siblings returns the list in which the thing is sorted, with the thing itself.
@@ -184,7 +185,7 @@ func (s *MCPServer) siblings(ctx context.Context, kind, id string) ([]sibling, e
 		}
 		var out []sibling
 		for _, x := range all {
-			if x.ProjectID == self.ProjectID && x.SectionID == self.SectionID && x.ParentID == self.ParentID {
+			if x.ProjectID == self.ProjectID && x.SectionID == self.SectionID && x.ParentID == self.ParentID && x.Workspace == self.Workspace {
 				out = append(out, x)
 			}
 		}
