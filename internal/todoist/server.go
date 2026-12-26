@@ -191,7 +191,7 @@ func (s *MCPServer) getTasks(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactTaskList(data)), nil
 }
 
 func (s *MCPServer) createTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

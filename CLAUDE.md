@@ -71,7 +71,7 @@ Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServ
 | `create_label` | Create a personal label |
 | `update_label` | Update a personal label |
 | `delete_label` | Delete a personal label |
-| `get_tasks` | List tasks (optional `project_id`, `section_id`, `parent_id`, `label`, `filter`, `limit`) |
+| `get_tasks` | List tasks (optional `project_id`, `section_id`, `parent_id`, `label`, `filter`, `limit`). Answers without empty and service fields and shortens descriptions in long lists (`compact.go`), so that a long list fits the 64 KiB of the MCP Gateway. The Gateway binds read access to the tool's schema: changing it needs a new review there |
 | `create_task` | Create a task (`content` required; optional `description`, `project_id`, `section_id`, `parent_id`, `due_string`/`due_date`, `priority`, `labels`) |
 | `update_task` | Update a task (`task_id` required; optional `labels`) |
 | `move_task` | Move a task to another project, section, or parent |
