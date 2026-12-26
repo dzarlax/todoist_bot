@@ -105,80 +105,63 @@ func (b *Bot) handleListCommand(ctx context.Context, msg *tgbotapi.Message) {
 
 // ---- plain messages ----------------------------------------------------
 
-func (b *Bot) handleMessage(ctx context.Context, msg *tgbotapi.Message) {
-	sender := senderName(msg)
-	content, err := b.renderMessageContent(msg)
-	if err != nil {
-		slog.Error("render message failed", "error", err, "chat_id", msg.Chat.ID)
-		return
-	}
+func (b *Bot) handleMessage(msg *tgbotapi.Message) {
+	content, files := renderMessageContent(msg)
 	if content == "" {
 		content = "[неизвестный тип медиа]"
 	}
-	b.appendToBuffer(ctx, msg.Chat.ID, sender, content, true)
+	b.appendToBuffer(msg.Chat.ID, senderName(msg), content, files)
 }
 
-// renderMessageContent turns a single Telegram message into its markdown body.
-func (b *Bot) renderMessageContent(msg *tgbotapi.Message) (string, error) {
+// renderMessageContent turns a single Telegram message into its markdown body
+// and the files to attach to the task.
+func renderMessageContent(msg *tgbotapi.Message) (string, []attachment) {
 	if msg.Text != "" {
 		return formatter.FormatTextWithLinks(msg.Text, msg.Entities), nil
 	}
 
-	media, err := getMediaLink(b.api, msg)
-	if err != nil {
-		return "", err
-	}
-
+	var parts []string
 	if msg.Caption != "" {
-		body := formatter.FormatTextWithLinks(msg.Caption, msg.CaptionEntities)
-		if media != nil {
-			body += " " + media.asMarkdown()
+		parts = append(parts, formatter.FormatTextWithLinks(msg.Caption, msg.CaptionEntities))
+	}
+	var files []attachment
+	if media := getMedia(msg); media != nil {
+		parts = append(parts, media.asMarkdown())
+		if media.File != nil {
+			files = append(files, *media.File)
 		}
-		return body, nil
 	}
-	if media != nil {
-		return media.asMarkdown(), nil
-	}
-	return "", nil
+	return strings.Join(parts, " "), files
 }
 
 // appendToBuffer adds a prepared line to the chat's task buffer, (re)starting
-// the debounce timer. If parseFirstMeta is true and the buffer is empty, priority
-// and labels are extracted from the content.
-func (b *Bot) appendToBuffer(ctx context.Context, chatID int64, sender, content string, parseFirstMeta bool) {
+// the debounce timer. Priority and labels come from the first line.
+func (b *Bot) appendToBuffer(chatID int64, sender, content string, files []attachment) {
 	b.buffers.mu.Lock()
 	defer b.buffers.mu.Unlock()
+	b.appendLocked(chatID, sender, content, files)
+}
 
+// appendLocked is appendToBuffer for callers that hold b.buffers.mu.
+func (b *Bot) appendLocked(chatID int64, sender, content string, files []attachment) {
 	buf, exists := b.buffers.tasks[chatID]
 	if !exists {
-		priority := 1
-		var labels []string
-		cleaned := content
-		if parseFirstMeta {
-			priority, labels, cleaned = formatter.ParseTaskMeta(content)
-		}
-		line := fmt.Sprintf("%s: %s", sender, cleaned)
-		buf = &taskBuffer{
-			messages: []string{line},
-			priority: priority,
-			labels:   labels,
-		}
+		buf = &taskBuffer{}
+		buf.priority, buf.labels, content = formatter.ParseTaskMeta(content)
 		b.buffers.tasks[chatID] = buf
-	} else {
-		buf.messages = append(buf.messages, fmt.Sprintf("%s: %s", sender, content))
-		if buf.timer != nil {
-			buf.timer.Stop()
-		}
+	} else if buf.timer != nil {
+		buf.timer.Stop()
 	}
-
+	buf.messages = append(buf.messages, fmt.Sprintf("%s: %s", sender, content))
+	buf.files = append(buf.files, files...)
 	buf.timer = time.AfterFunc(time.Duration(b.cfg.Timer)*time.Second, func() {
-		b.flushTaskBuffer(ctx, chatID)
+		b.flushTaskBuffer(chatID)
 	})
 }
 
 // ---- media groups ------------------------------------------------------
 
-func (b *Bot) enqueueMediaGroup(ctx context.Context, msg *tgbotapi.Message) {
+func (b *Bot) enqueueMediaGroup(msg *tgbotapi.Message) {
 	id := msg.MediaGroupID
 	b.buffers.mu.Lock()
 	defer b.buffers.mu.Unlock()
@@ -193,104 +176,36 @@ func (b *Bot) enqueueMediaGroup(ctx context.Context, msg *tgbotapi.Message) {
 		g.timer.Stop()
 	}
 	g.timer = time.AfterFunc(mediaGroupFlushDelay, func() {
-		b.processMediaGroup(ctx, id)
+		b.processMediaGroup(id)
 	})
 }
 
-func (b *Bot) processMediaGroup(ctx context.Context, groupID string) {
+// processMediaGroup moves a complete album into the chat's task buffer. Both
+// steps happen under one lock, so a shutdown always sees the album in one of
+// the two places.
+func (b *Bot) processMediaGroup(groupID string) {
 	b.buffers.mu.Lock()
+	defer b.buffers.mu.Unlock()
 	g, ok := b.buffers.groups[groupID]
 	if !ok {
-		b.buffers.mu.Unlock()
 		return
 	}
 	delete(b.buffers.groups, groupID)
-	b.buffers.mu.Unlock()
 
-	if len(g.messages) == 0 {
-		return
+	sender := senderName(g.messages[0])
+	for _, m := range g.messages {
+		content, files := renderMessageContent(m)
+		if content == "" {
+			content = "[медиа группа]"
+		}
+		b.appendLocked(m.Chat.ID, sender, content, files)
 	}
-
-	first := g.messages[0].(*tgbotapi.Message)
-	chatID := first.Chat.ID
-	sender := senderName(first)
-
-	// Resolve media for every part.
-	infos := make([]*mediaInfo, 0, len(g.messages))
-	for _, raw := range g.messages {
-		m := raw.(*tgbotapi.Message)
-		info, err := getMediaLink(b.api, m)
-		if err != nil {
-			slog.Warn("media link failed", "error", err)
-			continue
-		}
-		infos = append(infos, info)
-	}
-
-	priority := 1
-	var labels []string
-	var firstLine string
-	if first.Caption != "" {
-		caption := formatter.FormatTextWithLinks(first.Caption, first.CaptionEntities)
-		var cleaned string
-		priority, labels, cleaned = formatter.ParseTaskMeta(caption)
-		body := cleaned
-		if len(infos) > 0 && infos[0] != nil {
-			body += " " + infos[0].asMarkdown()
-		}
-		firstLine = fmt.Sprintf("%s: %s", sender, body)
-	} else {
-		body := "[медиа группа]"
-		if len(infos) > 0 && infos[0] != nil {
-			body = infos[0].asMarkdown()
-		}
-		firstLine = fmt.Sprintf("%s: %s", sender, body)
-	}
-
-	// Additional parts: any caption on subsequent messages + their media.
-	var extraLines []string
-	for i := 1; i < len(g.messages); i++ {
-		m := g.messages[i].(*tgbotapi.Message)
-		var info *mediaInfo
-		if i < len(infos) {
-			info = infos[i]
-		}
-		if m.Caption != "" {
-			body := formatter.FormatTextWithLinks(m.Caption, m.CaptionEntities)
-			if info != nil {
-				body += " " + info.asMarkdown()
-			}
-			extraLines = append(extraLines, fmt.Sprintf("%s: %s", sender, body))
-		} else if info != nil {
-			extraLines = append(extraLines, fmt.Sprintf("%s: %s", sender, info.asMarkdown()))
-		}
-	}
-
-	b.buffers.mu.Lock()
-	defer b.buffers.mu.Unlock()
-	buf, exists := b.buffers.tasks[chatID]
-	if !exists {
-		buf = &taskBuffer{
-			messages: append([]string{firstLine}, extraLines...),
-			priority: priority,
-			labels:   labels,
-		}
-		b.buffers.tasks[chatID] = buf
-	} else {
-		buf.messages = append(buf.messages, firstLine)
-		buf.messages = append(buf.messages, extraLines...)
-		if buf.timer != nil {
-			buf.timer.Stop()
-		}
-	}
-	buf.timer = time.AfterFunc(time.Duration(b.cfg.Timer)*time.Second, func() {
-		b.flushTaskBuffer(ctx, chatID)
-	})
 }
 
 // ---- task creation -----------------------------------------------------
 
-func (b *Bot) flushTaskBuffer(ctx context.Context, chatID int64) {
+func (b *Bot) flushTaskBuffer(chatID int64) {
+	ctx := b.work
 	b.buffers.mu.Lock()
 	buf, ok := b.buffers.tasks[chatID]
 	if !ok {
@@ -298,7 +213,9 @@ func (b *Bot) flushTaskBuffer(ctx context.Context, chatID int64) {
 		return
 	}
 	delete(b.buffers.tasks, chatID)
+	b.inFlight.Add(1) // under the lock, so that shutdown can't miss it
 	b.buffers.mu.Unlock()
+	defer b.inFlight.Done()
 
 	if len(buf.messages) == 0 {
 		return
@@ -350,7 +267,8 @@ func (b *Bot) flushTaskBuffer(ctx context.Context, chatID int64) {
 		task["labels"] = buf.labels
 	}
 
-	if _, err := b.client.CreateTask(ctx, task); err != nil {
+	created, err := b.client.CreateTask(ctx, task)
+	if err != nil {
 		slog.Error("create task failed", "error", err, "project", projectName, "chat_id", chatID)
 		b.sendPlain(chatID, "❌ Ошибка при добавлении задачи в Todoist.")
 		return
@@ -370,6 +288,8 @@ func (b *Bot) flushTaskBuffer(ctx context.Context, chatID int64) {
 		dueStr = " (срок на сегодня)"
 	}
 	b.sendPlain(chatID, fmt.Sprintf(`✅ Задача добавлена в "%s"%s%s%s.`, projectName, priorityStr, labelsStr, dueStr))
+
+	b.attachFiles(ctx, chatID, created, projectID, buf.files)
 }
 
 // usernameOf returns the sender's username (no '@'), or "".

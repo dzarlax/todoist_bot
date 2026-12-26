@@ -3,9 +3,11 @@ package formatter
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -75,7 +77,8 @@ func FormatTextWithLinks(text string, entities []tgbotapi.MessageEntity) string 
 	}
 
 	// 1. Apply text_link entities, last-first so earlier offsets remain valid.
-	runes := []rune(text)
+	// Telegram counts offsets in UTF-16 code units, so an emoji takes two.
+	units := utf16.Encode([]rune(text))
 	relevant := make([]tgbotapi.MessageEntity, 0, len(entities))
 	for _, e := range entities {
 		if e.Type == "text_link" && e.URL != "" {
@@ -86,14 +89,14 @@ func FormatTextWithLinks(text string, entities []tgbotapi.MessageEntity) string 
 	for _, e := range relevant {
 		start := e.Offset
 		end := e.Offset + e.Length
-		if start < 0 || end > len(runes) || start > end {
+		if start < 0 || end > len(units) || start > end {
 			continue
 		}
-		linkText := string(runes[start:end])
-		replacement := []rune(fmt.Sprintf("[%s](%s)", linkText, e.URL))
-		runes = append(runes[:start], append(replacement, runes[end:]...)...)
+		linkText := string(utf16.Decode(units[start:end]))
+		replacement := utf16.Encode([]rune(fmt.Sprintf("[%s](%s)", linkText, e.URL)))
+		units = slices.Replace(units, start, end, replacement...)
 	}
-	processed := string(runes)
+	processed := string(utf16.Decode(units))
 
 	// 2. Convert bare URLs outside of existing markdown links.
 	return urlRe.ReplaceAllStringFunc(processed, func(match string) string {

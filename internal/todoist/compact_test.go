@@ -70,3 +70,43 @@ func TestCompactTaskList_OtherShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactTaskList_NeverExceedsLimit(t *testing.T) {
+	list := func(n int, content, description string) string {
+		tasks := make([]string, n)
+		for i := range tasks {
+			tasks[i] = fmt.Sprintf(`{"id":"id%d","content":%q,"description":%q,"due":{"date":"2027-01-10"}}`, i, content, description)
+		}
+		return `{"next_cursor":"c1","results":[` + strings.Join(tasks, ",") + `]}`
+	}
+	long := strings.Repeat("я", 10000)
+	for _, tc := range []struct {
+		n       int
+		content string
+		all     bool
+	}{{1, "a", true}, {10, "a", true}, {100, long, true}, {200, long, false}} {
+		text := compactTaskList([]byte(list(tc.n, tc.content, long)))
+		var out struct {
+			Results []struct {
+				ID, Content string
+				Due         map[string]any
+			}
+			Cursor string `json:"next_cursor"`
+			Note   string
+		}
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(text) > maxListBytes || out.Note == "" && len(text) > 30000 {
+			t.Errorf("%d tasks: %d bytes, note %q", tc.n, len(text), out.Note)
+		}
+		if all := len(out.Results) == tc.n; all != tc.all || all != (out.Cursor == "c1") || len(out.Results) == 0 {
+			t.Errorf("%d tasks: got %d, cursor %q", tc.n, len(out.Results), out.Cursor)
+		}
+		for _, r := range out.Results {
+			if r.ID == "" || r.Content == "" || r.Due["date"] == nil {
+				t.Fatalf("fields lost: %+v", r)
+			}
+		}
+	}
+}

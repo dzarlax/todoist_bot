@@ -17,13 +17,23 @@ func NewMCPServer(client *Client) *MCPServer {
 	return &MCPServer{client: client}
 }
 
+// readOnly lets clients, the MCP Gateway among them, tell reads from writes
+// without a manual review of each schema.
+func readOnly(t *mcp.Tool) {
+	mcp.WithReadOnlyHintAnnotation(true)(t)
+	mcp.WithDestructiveHintAnnotation(false)(t)
+	mcp.WithIdempotentHintAnnotation(true)(t)
+}
+
 func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 	srv.AddTool(mcp.NewTool("get_projects",
 		mcp.WithDescription("List all Todoist projects."),
+		readOnly,
 	), s.getProjects)
 
 	srv.AddTool(mcp.NewTool("get_labels",
 		mcp.WithDescription("List all Todoist labels."),
+		readOnly,
 	), s.getLabels)
 
 	srv.AddTool(mcp.NewTool("create_label",
@@ -49,13 +59,15 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 	), s.deleteLabel)
 
 	srv.AddTool(mcp.NewTool("get_tasks",
-		mcp.WithDescription("Get tasks, optionally filtered by project or Todoist filter query."),
+		mcp.WithDescription("Get active tasks. All given conditions apply together. A missing field means empty, null or false. If the answer has next_cursor, there are more tasks: repeat the call with the same arguments and that cursor."),
+		readOnly,
 		mcp.WithString("project_id", mcp.Description("Filter by project ID")),
 		mcp.WithString("section_id", mcp.Description("Filter by section ID")),
 		mcp.WithString("parent_id", mcp.Description("Filter by parent task ID to list subtasks")),
-		mcp.WithString("label", mcp.Description("Filter by label name")),
+		mcp.WithString("label", mcp.Description("Filter by label name. Not together with filter: there add '& @label' to the query")),
 		mcp.WithString("filter", mcp.Description("Todoist filter query (e.g. 'today', 'overdue', '#Work')")),
-		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
+		mcp.WithNumber("limit", mcp.Description("Max results per page, 1-200 (default 20)")),
+		mcp.WithString("cursor", mcp.Description("next_cursor of the previous answer, to read the next page")),
 	), s.getTasks)
 
 	srv.AddTool(mcp.NewTool("create_task",
@@ -75,8 +87,8 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 		mcp.WithDescription("Update an existing Todoist task."),
 		mcp.WithString("task_id", mcp.Description("Task ID"), mcp.Required()),
 		mcp.WithString("content", mcp.Description("New title")),
-		mcp.WithString("description", mcp.Description("New description")),
-		mcp.WithString("due_string", mcp.Description("New due date (natural language)")),
+		mcp.WithString("description", mcp.Description("New description; an empty string clears it")),
+		mcp.WithString("due_string", mcp.Description("New due date (natural language); 'no date' removes it")),
 		mcp.WithString("due_date", mcp.Description("New absolute due date YYYY-MM-DD")),
 		mcp.WithNumber("priority", mcp.Description("New priority (1-4)")),
 		mcp.WithArray("labels", mcp.Description("Todoist label names"), mcp.WithStringItems()),
@@ -108,7 +120,7 @@ func (s *MCPServer) getProjects(ctx context.Context, _ mcp.CallToolRequest) (*mc
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactList(data)), nil
 }
 
 func (s *MCPServer) getLabels(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -116,7 +128,7 @@ func (s *MCPServer) getLabels(ctx context.Context, _ mcp.CallToolRequest) (*mcp.
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(formatJSON(data)), nil
+	return mcp.NewToolResultText(compactList(data)), nil
 }
 
 func (s *MCPServer) createLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -173,21 +185,20 @@ func (s *MCPServer) deleteLabel(ctx context.Context, req mcp.CallToolRequest) (*
 func (s *MCPServer) getTasks(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args := req.GetArguments()
 	filter := strParam(args, "filter")
-	limit := intParam(args, "limit", 20)
-
-	var data []byte
-	var err error
-	if filter != "" {
-		data, err = s.client.GetTasksFiltered(ctx, filter, limit)
-	} else {
-		data, err = s.client.GetTasksWithOptions(ctx, TaskListOptions{
-			ProjectID: strParam(args, "project_id"),
-			SectionID: strParam(args, "section_id"),
-			ParentID:  strParam(args, "parent_id"),
-			Label:     strParam(args, "label"),
-			Limit:     limit,
-		})
+	label := strParam(args, "label")
+	if filter != "" && label != "" {
+		return mcp.NewToolResultError("label and filter cannot both be set: add '& @label' to the filter instead"), nil
 	}
+
+	data, err := s.client.GetTasksWithOptions(ctx, TaskListOptions{
+		ProjectID: strParam(args, "project_id"),
+		SectionID: strParam(args, "section_id"),
+		ParentID:  strParam(args, "parent_id"),
+		Label:     label,
+		Filter:    filter,
+		Cursor:    strParam(args, "cursor"),
+		Limit:     intParam(args, "limit", 20),
+	})
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -225,12 +236,18 @@ func (s *MCPServer) updateTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	}
 
 	update := map[string]interface{}{}
-	addStringFields(update, args, "content", "description", "due_string", "due_date")
+	addStringFields(update, args, "content", "due_string", "due_date")
+	if v, ok := args["description"].(string); ok {
+		update["description"] = v // an empty one clears it
+	}
 	if v, ok := args["priority"]; ok && v != nil {
 		update["priority"] = v
 	}
 	if labels, ok := stringSliceParam(args, "labels"); ok {
 		update["labels"] = labels
+	}
+	if len(update) == 0 {
+		return mcp.NewToolResultError("at least one task field is required"), nil
 	}
 
 	data, err := s.client.UpdateTask(ctx, taskID, update)

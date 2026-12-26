@@ -42,7 +42,7 @@ Originally a Node.js bot; rewritten in Go (2026-04) with the MCP server merged i
 - **Automatic task creation**: Text and forwarded messages become Todoist tasks. Messages within the timer window are merged into one task (first line = title, rest = description).
 - **Priority via `!p1`–`!p4`**: Add `!p2` to your message — the task gets priority 2. Marker is stripped from the final title.
 - **Labels via `#tag`**: Write `#work` or `#urgent` — the task gets those labels. Multiple tags supported. Does not match `#` inside URLs.
-- **Media support**: Photos, videos, documents, audio, voice, animations, stickers, locations, contacts, polls, venues — all converted to Markdown links embedded in the task.
+- **Media support**: Photos, videos, documents, audio, voice, animations, stickers, locations, contacts, polls, venues — files are uploaded to Todoist and attached to the task as comments, the rest becomes Markdown links.
 - **Album / media-group support**: Telegram albums are aggregated and attached as multi-line task content.
 - **URL & hyperlink detection**: Plain URLs, `www.` prefixes, and Telegram `text_link` entities become clickable Markdown links in Todoist.
 - **Project mapping by username**: Each Telegram user routes to a Todoist project via `PROJECT_USERS_*` env vars. Unknown senders fall back to Inbox with a notification.
@@ -109,23 +109,23 @@ Examples of what the bot does with common inputs:
 | You send | Task title in Todoist |
 |---|---|
 | `Call Mom !p3 #family` | `@you: Call Mom` (priority 3, label `family`) |
-| Photo with caption `Kitchen remodel !p2` | `@you: Kitchen remodel [фото](https://…)` |
+| Photo with caption `Kitchen remodel !p2` | `@you: Kitchen remodel [фото]` |
 | Forwarded message from `@alice` | `@alice: <original text>` |
 | `Read https://example.com` | `@you: Read [https://example.com](https://example.com)` |
 
 ## Media Support
 
-All 10+ Telegram attachment types are rendered as clickable Markdown:
+Files (up to 20 MB, the Telegram limit for bots, and up to the upload limit of your Todoist plan) are uploaded to Todoist and attached to the task as comments; the task text only gets a marker. If a file can't be attached, the task is still created and the bot says so. Direct Telegram file URLs are never used, because they contain the bot token.
 
 | Type | Rendered as |
 |---|---|
-| Photo | `[фото](https://t.me/file/…)` |
-| Video | `[видео (file.mp4)](https://t.me/file/…)` |
-| Document | `[документ (report.pdf)](https://…)` |
-| Audio | `[аудио (Title - Artist)](https://…)` |
-| Voice message | `[голосовое сообщение](https://…)` |
-| Animation / GIF | `[анимация](https://…)` |
-| Sticker | `[стикер (😀)](https://…)` |
+| Photo | `[фото]` |
+| Video | `[видео (file.mp4)]` |
+| Document | `[документ (report.pdf)]` |
+| Audio | `[аудио (Title - Artist)]` |
+| Voice message | `[голосовое сообщение]` |
+| Animation / GIF | `[анимация]` |
+| Sticker | `[стикер (😀)]` |
 | Location | `[локация](https://www.google.com/maps?q=…)` |
 | Contact | `[контакт](tel:+123…) — Name: phone` |
 | Poll | Inline question + options |
@@ -168,7 +168,7 @@ The `/todoist` endpoint uses `mcp-go`'s Streamable HTTP transport and is protect
 
 ## Technologies
 
-Go 1.24 · [`go-telegram-bot-api/v5`](https://github.com/go-telegram-bot-api/telegram-bot-api) · [`mark3labs/mcp-go`](https://github.com/mark3labs/mcp-go) · [`go-chi/chi/v5`](https://github.com/go-chi/chi) · [`joho/godotenv`](https://github.com/joho/godotenv) · Todoist REST API v1 · Docker · GitHub Actions → GHCR.
+Go 1.27 · [`go-telegram-bot-api/v5`](https://github.com/go-telegram-bot-api/telegram-bot-api) · [`mark3labs/mcp-go`](https://github.com/mark3labs/mcp-go) · [`go-chi/chi/v5`](https://github.com/go-chi/chi) · [`joho/godotenv`](https://github.com/joho/godotenv) · Todoist REST API v1 · Docker · GitHub Actions → GHCR.
 
 ## Getting Started
 

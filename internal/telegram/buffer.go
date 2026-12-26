@@ -3,6 +3,8 @@ package telegram
 import (
 	"sync"
 	"time"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 // taskBuffer accumulates messages for a chat within a debounce window before
@@ -11,6 +13,7 @@ type taskBuffer struct {
 	messages []string
 	priority int
 	labels   []string
+	files    []attachment
 	timer    *time.Timer
 }
 
@@ -18,13 +21,9 @@ type taskBuffer struct {
 // so an album can be processed as one task (like node-telegram-bot-api's
 // `mediagroup` event).
 type mediaGroupBuffer struct {
-	messages []tgMessage // opaque to avoid import cycles in tests
+	messages []*tgbotapi.Message
 	timer    *time.Timer
 }
-
-// tgMessage is an untyped alias — real type is *tgbotapi.Message. Declared
-// separately to make the buffer file self-contained.
-type tgMessage = interface{}
 
 // bufferStore bundles both buffer maps under one mutex.
 type bufferStore struct {

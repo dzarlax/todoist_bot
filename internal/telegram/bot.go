@@ -3,7 +3,9 @@ package telegram
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -16,30 +18,53 @@ import (
 // treating the group as complete.
 const mediaGroupFlushDelay = 800 * time.Millisecond
 
+// shutdownTimeout bounds the creation of the last tasks when the process stops.
+const shutdownTimeout = 20 * time.Second
+
 type Bot struct {
 	api          *tgbotapi.BotAPI
 	cfg          *config.Config
 	client       *todoist.Client
 	projectCache *todoist.ProjectCache
 	buffers      *bufferStore
+
+	fileEndpoint string
+	fileClient   *http.Client
+
+	// work outlives the polling context, so that a task whose buffer has been
+	// taken is still created while the process stops.
+	work       context.Context
+	cancelWork context.CancelFunc
+	inFlight   sync.WaitGroup
 }
 
 func NewBot(cfg *config.Config, client *todoist.Client, cache *todoist.ProjectCache) (*Bot, error) {
+	// Errors of the library quote request URLs, and those contain the token.
+	_ = tgbotapi.SetLogger(redactingLogger{token: cfg.TelegramToken})
 	api, err := tgbotapi.NewBotAPI(cfg.TelegramToken)
 	if err != nil {
-		return nil, err
+		return nil, redactError(cfg.TelegramToken, err)
 	}
+	return newBot(api, cfg, client, cache), nil
+}
+
+func newBot(api *tgbotapi.BotAPI, cfg *config.Config, client *todoist.Client, cache *todoist.ProjectCache) *Bot {
+	work, cancel := context.WithCancel(context.Background())
 	return &Bot{
 		api:          api,
 		cfg:          cfg,
 		client:       client,
 		projectCache: cache,
 		buffers:      newBufferStore(),
-	}, nil
+		fileEndpoint: tgbotapi.FileEndpoint,
+		fileClient:   &http.Client{Timeout: time.Minute},
+		work:         work,
+		cancelWork:   cancel,
+	}
 }
 
-// Run blocks until ctx is cancelled, polling Telegram for updates and
-// dispatching them.
+// Run polls Telegram for updates and dispatches them until ctx is cancelled,
+// then turns everything still buffered into tasks before it returns.
 func (b *Bot) Run(ctx context.Context) {
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 30
@@ -50,8 +75,7 @@ func (b *Bot) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			b.api.StopReceivingUpdates()
-			b.flushAll(context.Background()) // best-effort flush
+			b.shutdown(updates)
 			return
 		case upd, ok := <-updates:
 			if !ok {
@@ -87,11 +111,11 @@ func (b *Bot) handleUpdate(ctx context.Context, upd tgbotapi.Update) {
 	}
 
 	if msg.MediaGroupID != "" {
-		b.enqueueMediaGroup(ctx, msg)
+		b.enqueueMediaGroup(msg)
 		return
 	}
 
-	b.handleMessage(ctx, msg)
+	b.handleMessage(msg)
 }
 
 func (b *Bot) sendMessage(chatID int64, text string) {
@@ -99,13 +123,13 @@ func (b *Bot) sendMessage(chatID int64, text string) {
 	m.ParseMode = tgbotapi.ModeMarkdown
 	m.DisableWebPagePreview = true
 	if _, err := b.api.Send(m); err != nil {
-		slog.Error("telegram send failed", "chat_id", chatID, "error", err)
+		slog.Error("telegram send failed", "chat_id", chatID, "error", redactError(b.api.Token, err))
 	}
 }
 
 func (b *Bot) sendPlain(chatID int64, text string) {
 	if _, err := b.api.Send(tgbotapi.NewMessage(chatID, text)); err != nil {
-		slog.Error("telegram send failed", "chat_id", chatID, "error", err)
+		slog.Error("telegram send failed", "chat_id", chatID, "error", redactError(b.api.Token, err))
 	}
 }
 
@@ -144,9 +168,50 @@ func joinName(first, last string) string {
 	}
 }
 
-// flushAll fires any pending timers so buffered tasks aren't lost on shutdown.
-// Best-effort — errors are logged.
-func (b *Bot) flushAll(ctx context.Context) {
+// shutdown handles the updates already received, then creates tasks from all
+// buffers and waits for the ones being created, at most shutdownTimeout.
+func (b *Bot) shutdown(updates tgbotapi.UpdatesChannel) {
+	stopTimer := time.AfterFunc(shutdownTimeout, b.cancelWork)
+	defer stopTimer.Stop()
+
+	// The library has already confirmed these to Telegram: they won't come again.
+	for received := true; received; {
+		select {
+		case upd, ok := <-updates:
+			if received = ok; ok {
+				b.handleUpdate(b.work, upd)
+			}
+		default:
+			received = false
+		}
+	}
+	b.api.StopReceivingUpdates()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.flushAll()
+		b.inFlight.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownTimeout + time.Second): // calls to Telegram ignore b.work
+		slog.Error("shutdown timed out, the last messages may be lost")
+	}
+}
+
+// flushAll turns every pending album and message buffer into a task.
+func (b *Bot) flushAll() {
+	b.buffers.mu.Lock()
+	groupIDs := make([]string, 0, len(b.buffers.groups))
+	for id := range b.buffers.groups {
+		groupIDs = append(groupIDs, id)
+	}
+	b.buffers.mu.Unlock()
+	for _, id := range groupIDs {
+		b.processMediaGroup(id)
+	}
+
 	b.buffers.mu.Lock()
 	chatIDs := make([]int64, 0, len(b.buffers.tasks))
 	for id := range b.buffers.tasks {
@@ -154,9 +219,11 @@ func (b *Bot) flushAll(ctx context.Context) {
 	}
 	b.buffers.mu.Unlock()
 
+	var wg sync.WaitGroup
 	for _, id := range chatIDs {
-		b.flushTaskBuffer(ctx, id)
+		wg.Go(func() { b.flushTaskBuffer(id) })
 	}
+	wg.Wait()
 }
 
 // helpers for command argument parsing

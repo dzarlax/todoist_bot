@@ -3,6 +3,8 @@ package todoist
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -14,7 +16,8 @@ const (
 	maxListBytes       = 44 << 10
 	fullDescriptions   = 10 // lists up to this size keep whole descriptions
 	shortDescription   = 120
-	shortenedListsNote = "Long descriptions are shortened (…) or left out in long lists. For a whole one read fewer tasks, for example with the filter \"search: word\"."
+	shortContent       = 120
+	shortenedListsNote = "Long texts are shortened (…) or left out in long lists. For a whole one read fewer tasks, for example with the filter \"search: word\"."
 )
 
 var serviceFields = []string{
@@ -22,55 +25,108 @@ var serviceFields = []string{
 	"is_collapsed", "is_deleted", "note_count", "completed_count", "postponed_count", "updated_at",
 }
 
-// compactTaskList returns the list as compact JSON. Data in another shape is
-// returned as it came.
-func compactTaskList(data []byte) string {
-	var list map[string]any
+// parseList returns the answer and its results, or false for another shape.
+func parseList(data []byte) (list map[string]any, items []map[string]any, ok bool) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	if d.Decode(&list) != nil {
-		return formatJSON(data)
+		return nil, nil, false
 	}
 	raw, ok := list["results"].([]any)
 	if !ok {
+		return nil, nil, false
+	}
+	items = make([]map[string]any, len(raw))
+	for i, x := range raw {
+		if items[i], ok = x.(map[string]any); !ok {
+			return nil, nil, false
+		}
+		for _, k := range serviceFields {
+			delete(items[i], k)
+		}
+		dropEmpty(items[i])
+	}
+	list["results"] = items
+	return list, items, true
+}
+
+// compactList returns a list without empty and service fields as compact JSON.
+func compactList(data []byte) string {
+	list, _, ok := parseList(data)
+	if !ok {
 		return formatJSON(data)
 	}
-	tasks := make([]map[string]any, len(raw))
-	for i, x := range raw {
-		if tasks[i], ok = x.(map[string]any); !ok {
-			return formatJSON(data)
-		}
+	return compactJSON(list)
+}
+
+// compactTaskList is compactList for tasks. The result is never longer than
+// maxListBytes: it shortens descriptions, then titles, and at last returns
+// fewer tasks. Data in another shape is returned as it came.
+func compactTaskList(data []byte) string {
+	list, tasks, ok := parseList(data)
+	if !ok {
+		return formatJSON(data)
 	}
-	shortened := false
 	for _, t := range tasks {
-		for _, k := range serviceFields {
-			delete(t, k)
-		}
-		dropEmpty(t)
 		if due, ok := t["due"].(map[string]any); ok {
 			delete(due, "lang")
 			dropEmpty(due)
 		}
-		if s, ok := t["description"].(string); ok && len(tasks) > fullDescriptions {
-			if rs := []rune(s); len(rs) > shortDescription {
-				t["description"] = strings.TrimSpace(string(rs[:shortDescription])) + "…"
-				shortened = true
-			}
-		}
 	}
-	list["results"] = tasks
-	if shortened {
+	if len(tasks) > fullDescriptions && shorten(tasks, "description", shortDescription) {
 		list["note"] = shortenedListsNote
 	}
 	out := compactJSON(list)
-	if len(out) <= maxListBytes || len(tasks) <= fullDescriptions {
+	for _, step := range []struct {
+		field string
+		limit int
+	}{{"description", 1000}, {"description", shortDescription}, {"description", 0}, {"content", shortContent}} {
+		if len(out) <= maxListBytes {
+			return out
+		}
+		if shorten(tasks, step.field, step.limit) {
+			list["note"] = shortenedListsNote
+			out = compactJSON(list)
+		}
+	}
+	if len(out) <= maxListBytes {
 		return out
 	}
-	for _, t := range tasks {
-		delete(t, "description")
-	}
-	list["note"] = shortenedListsNote
+
+	// The cursor points behind the tasks left out, so it goes too.
+	delete(list, "next_cursor")
+	kept := sort.Search(len(tasks), func(n int) bool {
+		list["results"], list["note"] = tasks[:n+1], fewerTasksNote(n+1, len(tasks))
+		return len(compactJSON(list)) > maxListBytes
+	})
+	list["results"], list["note"] = tasks[:kept], fewerTasksNote(kept, len(tasks))
 	return compactJSON(list)
+}
+
+func fewerTasksNote(kept, total int) string {
+	return fmt.Sprintf("Only the first %d of %d tasks fit. To read all, repeat with limit %d and follow next_cursor. Long texts are shortened (…).", kept, total, max(kept, 1))
+}
+
+// shorten cuts a text field of the tasks to limit characters, or removes it
+// for limit 0, and reports whether anything changed.
+func shorten(tasks []map[string]any, field string, limit int) (changed bool) {
+	for _, t := range tasks {
+		s, ok := t[field].(string)
+		if !ok {
+			continue
+		}
+		if limit == 0 {
+			delete(t, field)
+			changed = true
+			continue
+		}
+		// +1: a text that is already cut ends with "…"
+		if rs := []rune(s); len(rs) > limit+1 {
+			t[field] = strings.TrimSpace(string(rs[:limit])) + "…"
+			changed = true
+		}
+	}
+	return changed
 }
 
 // dropEmpty removes null, false, "" and empty lists and objects: a missing
