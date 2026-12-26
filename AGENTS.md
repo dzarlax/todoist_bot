@@ -92,7 +92,7 @@ Served at `POST /todoist` (and `/todoist/`) using `mcp-go`'s `StreamableHTTPServ
 | `get_collaborators` | People of a shared project, for `assignee_id` |
 | `create_project`, `update_project`, `archive_project`, `delete_project` | Manage projects |
 | `get_sections`, `create_section`, `update_section`, `archive_section`, `delete_section` | Manage sections |
-| `get_comments`, `create_comment`, `update_comment`, `delete_comment` | Comments of tasks and projects, with files (`file_name` + `file_base64`) |
+| `get_comments`, `create_comment`, `update_comment`, `delete_comment` | Comments of tasks and projects, with files up to 20 MB (`file_name` + `file_base64`) |
 | `get_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | Reminders, relative (`minutes_before`) or absolute (`at`) |
 
 History: these tools were first built in `github.com/Dzarlax-AI/personal-memory/internal/todoist`. The `/todoist` route still exists there as a transitional duplicate — consumers will be migrated to this bot's endpoint separately.

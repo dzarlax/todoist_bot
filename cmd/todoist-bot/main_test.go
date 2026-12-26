@@ -43,7 +43,11 @@ func TestHandler_Access(t *testing.T) {
 			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
 		}
 	}
-	if got := request(withKey, "POST", "/todoist", "secret", `{"x":"`+strings.Repeat("a", maxRequestBytes)+`"}`); got < http.StatusBadRequest {
-		t.Errorf("oversized request: %d", got)
+	// The library refuses more than 4 MB unless told otherwise.
+	for size, tooLarge := range map[int]bool{27 << 20: false, maxRequestBytes: true} {
+		got := request(withKey, "POST", "/todoist", "secret", `{"x":"`+strings.Repeat("a", size)+`"}`)
+		if (got == http.StatusRequestEntityTooLarge) != tooLarge {
+			t.Errorf("request of %d bytes: %d", size, got)
+		}
 	}
 }
