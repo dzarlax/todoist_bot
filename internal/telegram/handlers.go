@@ -258,7 +258,8 @@ func (b *Bot) flushTaskBuffer(chatID int64) {
 		"project_id":  projectID,
 	}
 	if b.cfg.AutoAddDueDate {
-		task["due_date"] = time.Now().Format("2006-01-02")
+		// Todoist knows the time zone of the user, the container runs in UTC.
+		task["due_string"], task["due_lang"] = "today", "en"
 	}
 	if buf.priority > 1 {
 		task["priority"] = buf.priority

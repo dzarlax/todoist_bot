@@ -81,6 +81,10 @@ func newTestBot(t *testing.T) (*Bot, *fakes) {
 		case "/projects":
 			_, _ = io.WriteString(w, `{"results":[{"id":"p1","name":"Inbox"}]}`)
 		case "/tasks":
+			if r.Method == http.MethodGet {
+				_, _ = io.WriteString(w, `{"results":[{"content":"buy milk","priority":4,"project_id":"p1","due":{"date":"2027-01-10"}}]}`)
+				return
+			}
 			f.tasks = append(f.tasks, m)
 			_, _ = io.WriteString(w, `{"id":"t1"}`)
 		case "/comments":
@@ -95,7 +99,7 @@ func newTestBot(t *testing.T) (*Bot, *fakes) {
 		t.Fatal(err)
 	}
 	client := todoist.NewClientWithBaseURL("token", td.URL)
-	cfg := &config.Config{Timer: 3600} // only a shutdown flushes
+	cfg := &config.Config{Timer: 3600, AllowAllUsers: true} // only a shutdown flushes
 	b := newBot(api, cfg, client, todoist.NewProjectCache(client, time.Minute))
 	b.fileEndpoint = tg.URL + "/file/bot%s/%s"
 	return b, f

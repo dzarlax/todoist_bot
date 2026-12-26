@@ -251,7 +251,7 @@ func (s *MCPServer) createTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(compactObject(data)), nil
+	return mcp.NewToolResultText(taskAnswer(task, data)), nil
 }
 
 func (s *MCPServer) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -286,7 +286,7 @@ func (s *MCPServer) updateTask(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	return mcp.NewToolResultText(compactObject(data)), nil
+	return mcp.NewToolResultText(taskAnswer(update, data)), nil
 }
 
 func (s *MCPServer) moveTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

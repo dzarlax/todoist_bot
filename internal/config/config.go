@@ -23,8 +23,13 @@ type Config struct {
 	ProjectUsers map[string][]string
 
 	// AllowedUsernames: usernames (without '@') that are permitted to talk to the bot.
-	// Empty set means "allow everyone" (legacy behaviour).
+	// BotAdmin and the users of PROJECT_USERS_* are among them.
 	AllowedUsernames map[string]struct{}
+
+	// AllowAllUsers and MCPAllowNoAuth switch the access checks off on purpose.
+	// Without them, a missing whitelist or API key closes access.
+	AllowAllUsers  bool
+	MCPAllowNoAuth bool
 }
 
 // Load reads configuration from environment variables. Call after godotenv.Load() if needed.
@@ -42,6 +47,8 @@ func Load() (*Config, error) {
 		BotAdmin:         strings.TrimPrefix(strings.TrimSpace(os.Getenv("BOT_ADMIN")), "@"),
 		ProjectUsers:     map[string][]string{},
 		AllowedUsernames: map[string]struct{}{},
+		AllowAllUsers:    os.Getenv("ALLOW_ALL_USERS") == "true",
+		MCPAllowNoAuth:   os.Getenv("MCP_ALLOW_NO_AUTH") == "true",
 	}
 
 	// Parse PROJECT_USERS_<NAME>=user1,user2,...
@@ -73,6 +80,9 @@ func Load() (*Config, error) {
 			}
 		}
 	}
+	if cfg.BotAdmin != "" {
+		cfg.AllowedUsernames[cfg.BotAdmin] = struct{}{}
+	}
 	// Extras from ALLOWED_USERNAMES
 	if extra := os.Getenv("ALLOWED_USERNAMES"); extra != "" {
 		for _, u := range strings.Split(extra, ",") {
@@ -97,9 +107,9 @@ func Load() (*Config, error) {
 }
 
 // IsAllowed reports whether the given Telegram username may use the bot.
-// Empty username is never allowed when a whitelist is set.
+// Nobody may if there is no whitelist, unless ALLOW_ALL_USERS is set.
 func (c *Config) IsAllowed(username string) bool {
-	if len(c.AllowedUsernames) == 0 {
+	if c.AllowAllUsers {
 		return true
 	}
 	if username == "" {

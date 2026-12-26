@@ -118,15 +118,6 @@ func (b *Bot) handleUpdate(ctx context.Context, upd tgbotapi.Update) {
 	b.handleMessage(msg)
 }
 
-func (b *Bot) sendMessage(chatID int64, text string) {
-	m := tgbotapi.NewMessage(chatID, text)
-	m.ParseMode = tgbotapi.ModeMarkdown
-	m.DisableWebPagePreview = true
-	if _, err := b.api.Send(m); err != nil {
-		slog.Error("telegram send failed", "chat_id", chatID, "error", redactError(b.api.Token, err))
-	}
-}
-
 func (b *Bot) sendPlain(chatID int64, text string) {
 	if _, err := b.api.Send(tgbotapi.NewMessage(chatID, text)); err != nil {
 		slog.Error("telegram send failed", "chat_id", chatID, "error", redactError(b.api.Token, err))

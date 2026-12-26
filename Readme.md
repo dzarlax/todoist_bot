@@ -70,20 +70,22 @@ Parsed in `internal/config/config.go`. All values come from environment variable
 |---|---|---|---|
 | `TELEGRAM_TOKEN` | yes | — | Bot token from @BotFather |
 | `TODOIST_TOKEN` | yes | — | Todoist API token (Settings → Integrations → Developer) |
-| `API_KEY` | recommended | — | Required header value (`X-API-Key`) for MCP `/todoist` calls. Empty disables auth — dev only. |
+| `API_KEY` | recommended | — | Required header value (`X-API-Key`) for MCP `/todoist` calls. Empty = MCP is off. |
 | `PORT` | — | `3000` | HTTP port for `/health` and `/todoist` |
 | `BOT_ADMIN` | — | — | Admin Telegram username (with or without `@`). Gates `/list`. |
 | `TIMER` | — | `5` | Seconds to buffer messages before creating a task |
 | `AUTO_ADD_DUE_DATE` | — | `false` | `true` → every task gets today's date as due |
 | `PROJECT_USERS_<NAME>` | — | — | Map project `<NAME>` to users, e.g. `PROJECT_USERS_Work="@alice,@bob"` |
 | `ALLOWED_USERNAMES` | — | — | Extra whitelisted usernames, comma-separated, `@` optional |
+| `ALLOW_ALL_USERS` | — | `false` | `true` lets every Telegram user create tasks. Without it, an empty whitelist lets nobody in |
+| `MCP_ALLOW_NO_AUTH` | — | `false` | `true` serves MCP without a key, for local development only. Without it, an empty `API_KEY` switches MCP off |
 | `MAX_RETRIES` | — | `3` | Retries of Todoist **reads** after a temporary failure (network, 429, 5xx), within 30 s in total. Writes are never repeated, so that no duplicate task appears |
 | `RETRY_DELAY` | — | `1000` | Initial retry backoff in ms (doubles each attempt) |
 
 **Access control notes:**
-- `@username` entries in `PROJECT_USERS_*` auto-add to the whitelist.
+- `BOT_ADMIN` and `@username` entries in `PROJECT_USERS_*` auto-add to the whitelist.
 - Full-name entries (without `@`) are used for routing but not whitelisting.
-- Empty whitelist = allow all users (legacy behaviour).
+- Empty whitelist = nobody is allowed. Earlier versions allowed everyone: set `ALLOW_ALL_USERS=true` to keep that.
 
 ## Commands
 
