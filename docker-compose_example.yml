@@ -28,4 +28,4 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
+    mem_limit: 512m   # a 20 MB file sent to MCP takes about 200 MB

@@ -118,7 +118,7 @@ func newHandler(cfg *config.Config, client *todoist.Client) http.Handler {
 		server.WithToolCapabilities(true),
 	)
 	todoist.NewMCPServer(client).RegisterTools(mcpSrv)
-	mcpHTTP := http.MaxBytesHandler(server.NewStreamableHTTPServer(mcpSrv), maxRequestBytes)
+	mcpHTTP := server.NewStreamableHTTPServer(mcpSrv, server.WithMaxRequestBodyBytes(maxRequestBytes))
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.APIKeyAuth(cfg.APIKey))
