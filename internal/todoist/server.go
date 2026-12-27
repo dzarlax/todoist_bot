@@ -67,7 +67,7 @@ func (s *MCPServer) RegisterTools(srv *server.MCPServer) {
 		mcp.WithString("section_id", mcp.Description("Filter by section ID")),
 		mcp.WithString("parent_id", mcp.Description("Filter by parent task ID to list subtasks")),
 		mcp.WithString("label", mcp.Description("Filter by label name. Not together with filter: there add '& @label' to the query")),
-		mcp.WithString("filter", mcp.Description("Todoist filter query (e.g. 'today', 'overdue', '#Work')")),
+		mcp.WithString("filter", mcp.Description("Todoist filter query (e.g. 'today', 'overdue', '#Work'). 'search: text' finds any part of a word in titles and descriptions: search by the stem, to match other forms of the word. Join conditions with | (or) and & (and): 'search: flower | search: plant | overdue'")),
 		mcp.WithNumber("limit", mcp.Description("Max results per page, 1-200 (default 20)")),
 		mcp.WithString("cursor", mcp.Description("next_cursor of the previous answer, to read the next page")),
 	), s.getTasks)
